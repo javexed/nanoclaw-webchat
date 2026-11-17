@@ -20,7 +20,7 @@ import {
   getDestinationByTarget,
   normalizeName,
 } from '../../../modules/agent-to-agent/db/agent-destinations.js';
-import { projectDestinationsToActiveSessions } from '../../../modules/agent-to-agent/write-destinations.js';
+import { projectDestinationsToActiveSessions } from './project-destinations.js';
 import type { AgentGroup } from '../../../types.js';
 import { createWebchatRoom, getPrimeAgentForWebchatRoom } from '../db.js';
 import { writeAgentSettingsForAssignedModel } from '../models.js';

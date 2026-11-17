@@ -1,0 +1,3 @@
+# Webchat UI design language
+
+When editing the webchat PWA in this folder (`index.html`, `app.js`, `style.css`), follow **[DESIGN.md](DESIGN.md)**. It is the design-language contract: the CSS token layer (color, `--radius-*`, `--fs-*` rem type scale, `--transition`), the four button roles with the old-class → role mapping, the dismissal contract, the three feedback channels (`appendSystem` transcript / `showToast` / inline) and when each fires, and microcopy rules (sentence case, the `…` character, "wire" as the verb). Use the tokens for new styles; don't reintroduce literal radii/font-sizes or hardcoded status colors.

@@ -17,11 +17,53 @@ import fs from 'fs';
 import path from 'path';
 
 import { parseTemplate } from '../../../templates/parse.js';
-import { resolveLocalTemplate, listLocalTemplates, type LocalTemplateEntry } from '../../../templates/local-dir.js';
+import { listTemplatesFromDir } from '../../../templates/library.js';
+import { resolveLocalTemplate } from '../../../templates/local-dir.js';
 import { TEMPLATES_DIR } from '../../../config.js';
 import { log } from '../../../log.js';
 import type { WebchatTemplateSource } from '../db.js';
 import { fetchGithubDir, githubFetch } from './skill-sources.js';
+
+/** One template in the local library, as the template pages list it. */
+export interface LocalTemplateEntry {
+  /** Ref relative to the library root, e.g. "sales/sdr"; "." for a library that IS one plugin. */
+  ref: string;
+  /** Manifest name when readable, else the folder leaf. */
+  name: string;
+  description?: string;
+  version?: string;
+}
+
+/**
+ * The local library's templates, with each manifest's name, description and
+ * version. Discovery (plugin.json marker, dot folders skipped, the pre-plugin
+ * layout refused) is upstream's listTemplatesFromDir. Reading a manifest is
+ * best-effort: a template whose manifest is unreadable still lists under its
+ * folder name, because hiding it would hide the thing the operator must fix.
+ */
+export function listLocalTemplates(base: string = TEMPLATES_DIR): LocalTemplateEntry[] {
+  return listTemplatesFromDir(base).map(({ ref, name: leaf }) => {
+    let name = leaf;
+    let description: string | undefined;
+    let version: string | undefined;
+    try {
+      const file = path.resolve(base, ref, 'plugin.json');
+      // Never read through a symlink: it could point anywhere on the host.
+      if (fs.lstatSync(file).isFile()) {
+        const manifest: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (manifest && typeof manifest === 'object') {
+          const m = manifest as Record<string, unknown>;
+          if (typeof m.name === 'string' && m.name.trim()) name = m.name.trim();
+          if (typeof m.description === 'string' && m.description.trim()) description = m.description.trim();
+          if (typeof m.version === 'string' && m.version.trim()) version = m.version.trim();
+        }
+      }
+    } catch {
+      // Unreadable or invalid manifest: keep the folder name.
+    }
+    return { ref, name, ...(description ? { description } : {}), ...(version ? { version } : {}) };
+  });
+}
 
 /** One template offered by a remote source. */
 export interface RemoteTemplate {

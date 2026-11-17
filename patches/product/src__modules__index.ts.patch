@@ -1,11 +1,15 @@
 diff --git a/src/modules/index.ts b/src/modules/index.ts
-index f88885c5..d636fe54 100644
+index f88885c5..954dd889 100644
 --- a/src/modules/index.ts
 +++ b/src/modules/index.ts
-@@ -24,4 +24,39 @@ import './interactive/index.js';
+@@ -24,4 +24,43 @@ import './interactive/index.js';
  import './permissions/index.js';
  import './agent-to-agent/index.js';
  import './self-mod/index.js';
++// Approval TTL expiry (host-sweep seam) and approval words (CLI seam); both
++// register on import.
++import './approvals/expiry.js';
++import './approvals/words.js';
 +// Approval handlers for held standing-instruction changes (the spawn-time
 +// check itself is called by the container runner).
 +import './instruction-guard/index.js';
