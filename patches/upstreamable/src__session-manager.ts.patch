@@ -1,5 +1,5 @@
 diff --git a/src/session-manager.ts b/src/session-manager.ts
-index ad84b648..24df8716 100644
+index ad84b648..db1518c8 100644
 --- a/src/session-manager.ts
 +++ b/src/session-manager.ts
 @@ -13,6 +13,7 @@ import type { OutboundFile } from './channels/adapter.js';
@@ -22,15 +22,7 @@ index ad84b648..24df8716 100644
    getAgentMailbox().prepare(mailboxKey(agentGroupId, sessionId));
  }
  
-@@ -265,6 +271,7 @@ export async function writeSessionRouting(agentGroupId: string, sessionId: strin
-   log.debug('Session routing written', { sessionId, channelType, platformId, threadId: session.thread_id });
- }
- 
-+/**
- /**
-  * Write a message to a session's inbound mailbox. Host-only.
-  */
-@@ -353,7 +360,7 @@ export async function writeSessionMessage(
+@@ -353,7 +359,7 @@ export async function writeSessionMessage(
   *      of either name cannot redirect a write.
   *   3. exclusive create: never follows or overwrites an existing entry.
   */
@@ -39,7 +31,7 @@ index ad84b648..24df8716 100644
    agentGroupId: string,
    sessionId: string,
    messageId: string,
-@@ -382,7 +389,26 @@ function extractAttachmentFiles(
+@@ -382,7 +388,26 @@ function extractAttachmentFiles(
    let changed = false;
    try {
      for (const att of attachments) {
@@ -67,7 +59,7 @@ index ad84b648..24df8716 100644
  
        const rawName = deriveAttachmentName(att);
        const filename = isSafeAttachmentName(rawName) ? rawName : `attachment-${Date.now()}`;
-@@ -406,7 +432,8 @@ function extractAttachmentFiles(
+@@ -406,7 +431,8 @@ function extractAttachmentFiles(
        if (!inbox) break;
  
        try {
@@ -77,7 +69,7 @@ index ad84b648..24df8716 100644
        } catch (err: unknown) {
          const e = err as NodeJS.ErrnoException;
          if (e.code === 'EEXIST') {
-@@ -422,6 +449,7 @@ function extractAttachmentFiles(
+@@ -422,6 +448,7 @@ function extractAttachmentFiles(
        att.name = filename;
        att.localPath = `inbox/${folder}/${filename}`;
        delete att.data;
@@ -85,7 +77,7 @@ index ad84b648..24df8716 100644
        changed = true;
        log.debug('Saved attachment to inbox', { messageId, filename, size: att.size });
      }
-@@ -432,6 +460,37 @@ function extractAttachmentFiles(
+@@ -432,6 +459,37 @@ function extractAttachmentFiles(
    return changed ? JSON.stringify(parsed) : contentStr;
  }
  

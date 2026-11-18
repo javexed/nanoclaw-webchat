@@ -1,8 +1,8 @@
 diff --git a/container/agent-runner/src/providers/types.ts b/container/agent-runner/src/providers/types.ts
-index c0296f04..5e720bf2 100644
+index c0296f04..81957a4f 100644
 --- a/container/agent-runner/src/providers/types.ts
 +++ b/container/agent-runner/src/providers/types.ts
-@@ -9,6 +9,30 @@ import type { MemorySessionHookRegistration } from '../memory/session-hook.js';
+@@ -9,6 +9,32 @@ import type { MemorySessionHookRegistration } from '../memory/session-hook.js';
  export type ProviderSpeed = string;
  
  export interface AgentProvider {
@@ -26,28 +26,16 @@ index c0296f04..5e720bf2 100644
 +   * having no MCP tools. That is the safe direction of the two. Omitting the
 +   * description from a provider that does have them costs a convenience the
 +   * model can live without; including it for one that does not can cost the
-+   * entire turn.
++   * entire turn. So every provider that DOES pass NanoClaw's MCP servers to its
++   * model must declare it (claude, opencode, copilot do); forgetting it silently
++   * drops send_message and the destination list from that provider's prompt.
 +   */
 +  readonly supportsMcpTools?: boolean;
 +
    /**
     * Register shared memory through the provider's native session-start
     * mechanism. `memory` is the contract's resolved memory capability (core
-@@ -72,6 +96,13 @@ export interface ProviderExchange {
-  * providers; individual providers may ignore any they don't need.
-  */
- export interface ProviderOptions {
-+  /**
-+   * Which Claude settings scopes the provider loads (SDK settingSources).
-+   * Default: all of project/user/local. An escalation fallback passes a list
-+   * WITHOUT 'user' so the group's settings.json env (e.g. a local-router
-+   * ANTHROPIC_BASE_URL, which beats process env) cannot capture its query.
-+   */
-+  settingSources?: Array<'project' | 'user' | 'local'>;
-   assistantName?: string;
-   mcpServers?: Record<string, McpServerConfig>;
-   env?: Record<string, string | undefined>;
-@@ -92,6 +123,14 @@ export interface ProviderOptions {
+@@ -92,6 +118,14 @@ export interface ProviderOptions {
     * keeps the provider default; a tier it did not declare never reaches it.
     */
    speed?: ProviderSpeed;
@@ -62,7 +50,7 @@ index c0296f04..5e720bf2 100644
  }
  
  export interface QueryInput {
-@@ -144,8 +183,16 @@ export type McpServerConfig =
+@@ -144,8 +178,16 @@ export type McpServerConfig =
         * (cwd-shim.ts) or drop it — never launch in the wrong directory.
         */
        cwd?: string;

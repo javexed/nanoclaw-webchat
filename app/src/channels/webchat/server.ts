@@ -330,7 +330,7 @@ import {
   NEVER_AUTO_APPROVE_ACTIONS,
   NEVER_AUTO_APPROVE_PATTERNS,
 } from '../../modules/approvals/prejudge.js';
-import { checkApprovalClick } from '../../modules/approvals/index.js';
+import { checkApprovalClick } from '../../modules/approvals/response-handler.js';
 import { finalizeReject } from '../../modules/approvals/finalize.js';
 import { REJECT_WITH_REASON_VALUE } from '../../modules/approvals/primitive.js';
 import { resendExpiredApproval } from '../../modules/approvals/resend.js';

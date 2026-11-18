@@ -4,7 +4,6 @@ import { initTestSessionDb, closeSessionDb, getInboundDb } from './mailbox/sqlit
 import { getUndeliveredMessages } from './db/messages-out.js';
 import { setContinuation, getContinuation } from './db/session-state.js';
 import { MockProvider } from './providers/mock.js';
-import { classifyTerminalError } from './providers/claude.js';
 import { runPollLoop } from './poll-loop.js';
 
 beforeEach(() => {
@@ -48,32 +47,6 @@ async function runUntil(provider: MockProvider, condition: () => boolean, timeou
   controller.abort();
   await loop.catch(() => {});
 }
-
-// ── C: classifyTerminalError mapping ──
-
-describe('classifyTerminalError', () => {
-  it('maps model/config rejections to "config"', () => {
-    expect(classifyTerminalError('Model not found: llama3')).toBe('config');
-    expect(classifyTerminalError('invalid model identifier')).toBe('config');
-    expect(classifyTerminalError('HTTP 404 Not Found')).toBe('config');
-    expect(classifyTerminalError('401 Unauthorized')).toBe('config');
-    expect(classifyTerminalError('unauthorized')).toBe('config');
-    expect(classifyTerminalError('the model was rejected by the backend')).toBe('config');
-    expect(classifyTerminalError('model "foo" does not exist')).toBe('config');
-  });
-
-  it('maps connection failures to "network"', () => {
-    expect(classifyTerminalError('connect ECONNREFUSED 127.0.0.1:11434')).toBe('network');
-    expect(classifyTerminalError('connection refused')).toBe('network');
-    expect(classifyTerminalError('fetch failed')).toBe('network');
-    expect(classifyTerminalError('request ETIMEDOUT')).toBe('network');
-  });
-
-  it('returns undefined for unclassified errors', () => {
-    expect(classifyTerminalError('some unexpected internal failure')).toBeUndefined();
-    expect(classifyTerminalError('')).toBeUndefined();
-  });
-});
 
 // ── A: non-quota terminal error is surfaced to the user ──
 

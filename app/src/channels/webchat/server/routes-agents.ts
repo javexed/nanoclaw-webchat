@@ -84,8 +84,14 @@ import { probeContainerReachability } from '../reachability.js';
 import { hasAdminPrivilege, isAnyAdmin, isGlobalAdmin, isOwner } from '../roles.js';
 import { resolveGroupFolderPath } from '../../../group-folder.js';
 import { createAgentFromTemplate } from '../../../templates/create-agent.js';
-import { listLocalTemplates, resolveLocalTemplate } from '../../../templates/local-dir.js';
-import { browseTemplateSource, deleteLocalTemplate, fetchTemplateInto, templateDetail } from './template-library.js';
+import { resolveLocalTemplate } from '../../../templates/local-dir.js';
+import {
+  browseTemplateSource,
+  deleteLocalTemplate,
+  fetchTemplateInto,
+  listLocalTemplates,
+  templateDetail,
+} from './template-library.js';
 import { exportAgentAsTemplate } from './template-export.js';
 import { groupsCarryingPlugin, restampAgentFromTemplate } from '../../../templates/restamp.js';
 import { listAgentsForUser, resolveAgent, toAgentForUI } from './agent-lookup.js';

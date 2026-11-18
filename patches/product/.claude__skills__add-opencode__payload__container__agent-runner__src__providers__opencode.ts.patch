@@ -1,5 +1,5 @@
 diff --git a/.claude/skills/add-opencode/payload/container/agent-runner/src/providers/opencode.ts b/.claude/skills/add-opencode/payload/container/agent-runner/src/providers/opencode.ts
-index 7f849c73..3467f4a0 100644
+index 7f849c73..88ccf752 100644
 --- a/.claude/skills/add-opencode/payload/container/agent-runner/src/providers/opencode.ts
 +++ b/.claude/skills/add-opencode/payload/container/agent-runner/src/providers/opencode.ts
 @@ -20,6 +20,7 @@ import type { ResolvedRuntimeConfiguration } from '../provider-contracts/registr
@@ -19,3 +19,12 @@ index 7f849c73..3467f4a0 100644
        if (event.type === 'question.asked') {
          void handleQuestionAsked(runtime.questionClient, event.properties);
        }
+@@ -544,6 +547,8 @@ function eventPump(runtime: OpenCodeRuntimeHandle): OpenCodeEventPump {
+ 
+ export class OpenCodeProvider implements AgentProvider {
+   readonly supportsNativeSlashCommands = false;
++  /** NanoClaw's MCP servers reach OpenCode through its config (opencode-config.ts). */
++  readonly supportsMcpTools = true;
+   private memorySessionHook?: OpenCodeMemorySessionHook;
+ 
+   constructor(
