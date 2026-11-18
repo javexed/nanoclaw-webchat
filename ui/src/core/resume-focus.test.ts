@@ -1,0 +1,36 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { isTextEntry, releaseTextFocus } from './resume-focus.js';
+
+describe('isTextEntry', () => {
+  it('counts the fields that raise a keyboard', () => {
+    expect(isTextEntry({ tagName: 'TEXTAREA' })).toBe(true);
+    expect(isTextEntry({ tagName: 'INPUT', type: 'text' })).toBe(true);
+    expect(isTextEntry({ tagName: 'INPUT', type: 'search' })).toBe(true);
+    expect(isTextEntry({ tagName: 'INPUT', type: '' })).toBe(true);
+    expect(isTextEntry({ tagName: 'DIV', isContentEditable: true })).toBe(true);
+  });
+
+  it('leaves controls with no caret alone', () => {
+    expect(isTextEntry({ tagName: 'INPUT', type: 'checkbox' })).toBe(false);
+    expect(isTextEntry({ tagName: 'INPUT', type: 'range' })).toBe(false);
+    expect(isTextEntry({ tagName: 'BUTTON' })).toBe(false);
+    expect(isTextEntry({ tagName: 'BODY' })).toBe(false);
+    expect(isTextEntry(null)).toBe(false);
+  });
+});
+
+describe('releaseTextFocus', () => {
+  it('blurs a focused text field so the next tap focuses it afresh', () => {
+    const blur = vi.fn();
+    expect(releaseTextFocus({ tagName: 'TEXTAREA', blur })).toBe(true);
+    expect(blur).toHaveBeenCalledOnce();
+  });
+
+  it('does nothing when focus is not on a text field', () => {
+    const blur = vi.fn();
+    expect(releaseTextFocus({ tagName: 'BUTTON', blur })).toBe(false);
+    expect(blur).not.toHaveBeenCalled();
+    expect(releaseTextFocus(undefined)).toBe(false);
+  });
+});

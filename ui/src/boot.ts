@@ -15,6 +15,7 @@ import { closeAgentDetail } from './features/agents.js';
 import { closeMcpDetail } from './features/mcp.js';
 import { closeModelDetail } from './features/models.js';
 import { refreshPlatformTokenIfHinted } from './core/platform-token.js';
+import { releaseTextFocus } from './core/resume-focus.js';
 
 /**
  * On returning to a visible tab: reconnect if the socket dropped, otherwise
@@ -52,6 +53,19 @@ export function wireVisibilityRefresh(): void {
   window.addEventListener('offline', () => {
     if (state.ws && state.ws.readyState !== WebSocket.OPEN) void diagnoseConnection();
   });
+}
+
+/**
+ * On a touch device, release a focused text field whenever the app is hidden or
+ * shown again. See core/resume-focus.ts: without this, an iOS home-screen app
+ * can come back with the composer focused but no keyboard, and no way to type.
+ * Desktop is left alone — its browsers restore focus on tab return correctly.
+ */
+export function wireResumeFocusRelease(): void {
+  if (!window.matchMedia?.('(pointer: coarse)').matches) return;
+  const release = () => void releaseTextFocus(document.activeElement as HTMLElement | null);
+  document.addEventListener('visibilitychange', release);
+  window.addEventListener('pagehide', release);
 }
 
 /**
