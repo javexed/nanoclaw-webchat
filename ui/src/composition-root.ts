@@ -27,6 +27,7 @@ import {
   wireDetailOverlay,
   wireManageTabs,
   wireMobileBack,
+  wireResumeFocusRelease,
   wireServiceWorker,
   wireSortToggle,
   wireVisibilityRefresh,
@@ -464,6 +465,7 @@ $('#handle-input')?.addEventListener('keydown', (e) => {
 // A backgrounded mobile tab can lose its socket without onclose, or miss pushes
 // while throttled: resync on return to foreground.
 wireVisibilityRefresh();
+wireResumeFocusRelease();
 
 // Safety-net approvals poll while visible: a foreground socket can die silently
 // and drop an `approval` push with nothing to trigger a catch-up. Idempotent;

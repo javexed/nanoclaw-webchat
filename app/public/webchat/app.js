@@ -24179,6 +24179,39 @@ function handleStatusEvent(msg) {
 			appendSystem(msg.text || "The agent stopped responding. You may want to resend your message.");
 	}
 }
+// src/core/resume-focus.ts
+/** Input types that take typed text (and so raise the soft keyboard). */
+var TEXT_INPUT_TYPES = /* @__PURE__ */ new Set([
+	"",
+	"text",
+	"search",
+	"email",
+	"url",
+	"tel",
+	"password",
+	"number"
+]);
+/** True for an element that holds a text caret: a textarea, a text input, or contenteditable. */
+function isTextEntry(el) {
+	if (!el) return false;
+	if (el.isContentEditable) return true;
+	const tag = (el.tagName ?? "").toUpperCase();
+	if (tag === "TEXTAREA") return true;
+	return tag === "INPUT" && TEXT_INPUT_TYPES.has((el.type ?? "").toLowerCase());
+}
+/** Blur the focused text field, if there is one. Returns whether it did. */
+function releaseTextFocus(active) {
+	if (!isTextEntry(active)) return false;
+	active.blur?.();
+	return true;
+}
+/** Blur then focus a text field, so iOS raises its keyboard. Must run inside a tap. */
+function refocusTextEntry(el) {
+	if (!isTextEntry(el)) return false;
+	el.blur?.();
+	el.focus?.({ preventScroll: true });
+	return true;
+}
 // src/boot.ts
 /**
 * On returning to a visible tab: reconnect if the socket dropped, otherwise
@@ -24206,6 +24239,36 @@ function wireVisibilityRefresh() {
 	});
 	window.addEventListener("offline", () => {
 		if (state.ws && state.ws.readyState !== WebSocket.OPEN) diagnoseConnection();
+	});
+}
+/**
+* On a touch device, release a focused text field whenever the app is hidden or
+* shown again. See core/resume-focus.ts: without this, an iOS home-screen app
+* can come back with the composer focused but no keyboard, and no way to type.
+* Desktop is left alone — its browsers restore focus on tab return correctly.
+*/
+function wireResumeFocusRelease() {
+	if (!window.matchMedia?.("(pointer: coarse)").matches) return;
+	const release = () => void releaseTextFocus(document.activeElement);
+	document.addEventListener("visibilitychange", release);
+	window.addEventListener("pagehide", release);
+	window.addEventListener("blur", (e) => {
+		if (e.target === window) release();
+	});
+	let refocus = null;
+	document.addEventListener("touchstart", (e) => {
+		const target = e.target;
+		refocus = target && target === document.activeElement && isTextEntry(target) ? target : null;
+	}, {
+		capture: true,
+		passive: true
+	});
+	document.addEventListener("touchend", (e) => {
+		if (refocus && e.target === refocus) refocusTextEntry(refocus);
+		refocus = null;
+	}, {
+		capture: true,
+		passive: true
 	});
 }
 /**
@@ -27989,6 +28052,7 @@ $("#handle-input")?.addEventListener("keydown", (e) => {
 	}
 });
 wireVisibilityRefresh();
+wireResumeFocusRelease();
 setInterval(() => {
 	if (document.visibilityState === "visible") fetchApprovals();
 }, 1e4);
