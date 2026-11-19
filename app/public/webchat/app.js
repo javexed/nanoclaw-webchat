@@ -24212,6 +24212,18 @@ function refocusTextEntry(el) {
 	el.focus?.({ preventScroll: true });
 	return true;
 }
+/** Finger travel, in CSS px, past which a touch is a scroll or drag, not a tap. */
+var TAP_SLOP_PX = 10;
+/**
+* What a tap that ended on a text field should do: re-focus a field that had
+* focus (a keyboard iOS dropped), focus one that did not get it (a click iOS
+* skipped), or nothing for a drag or a field that is already fine.
+*/
+function tapFocusAction(wasFocused, isFocused, movedPx) {
+	if (movedPx > TAP_SLOP_PX) return "none";
+	if (wasFocused) return "refocus";
+	return isFocused ? "none" : "focus";
+}
 // src/boot.ts
 /**
 * On returning to a visible tab: reconnect if the socket dropped, otherwise
@@ -24255,17 +24267,28 @@ function wireResumeFocusRelease() {
 	window.addEventListener("blur", (e) => {
 		if (e.target === window) release();
 	});
-	let refocus = null;
+	let tap = null;
 	document.addEventListener("touchstart", (e) => {
 		const target = e.target;
-		refocus = target && target === document.activeElement && isTextEntry(target) ? target : null;
+		const t = e.touches[0];
+		tap = target && t && e.touches.length === 1 && isTextEntry(target) ? {
+			target,
+			wasFocused: target === document.activeElement,
+			x: t.clientX,
+			y: t.clientY
+		} : null;
 	}, {
 		capture: true,
 		passive: true
 	});
 	document.addEventListener("touchend", (e) => {
-		if (refocus && e.target === refocus) refocusTextEntry(refocus);
-		refocus = null;
+		const t = e.changedTouches[0];
+		const el = tap?.target;
+		const moved = tap && t ? Math.hypot(t.clientX - tap.x, t.clientY - tap.y) : 0;
+		const action = tap && el && e.target === el ? tapFocusAction(tap.wasFocused, el === document.activeElement, moved) : "none";
+		if (action === "refocus") refocusTextEntry(el);
+		else if (action === "focus") el?.focus({ preventScroll: true });
+		tap = null;
 	}, {
 		capture: true,
 		passive: true

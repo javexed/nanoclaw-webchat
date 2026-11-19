@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { isTextEntry, refocusTextEntry, releaseTextFocus } from './resume-focus.js';
+import { isTextEntry, refocusTextEntry, releaseTextFocus, tapFocusAction } from './resume-focus.js';
 
 describe('isTextEntry', () => {
   it('counts the fields that raise a keyboard', () => {
@@ -51,5 +51,24 @@ describe('refocusTextEntry', () => {
     const focus = vi.fn();
     expect(refocusTextEntry({ tagName: 'BUTTON', focus })).toBe(false);
     expect(focus).not.toHaveBeenCalled();
+  });
+});
+
+describe('tapFocusAction', () => {
+  it('focuses a field the tap did not focus (iOS skipped the click)', () => {
+    expect(tapFocusAction(false, false, 0)).toBe('focus');
+  });
+
+  it('re-focuses a field that already had focus (keyboard dropped)', () => {
+    expect(tapFocusAction(true, true, 2)).toBe('refocus');
+  });
+
+  it('leaves a field the tap focused normally alone', () => {
+    expect(tapFocusAction(false, true, 0)).toBe('none');
+  });
+
+  it('ignores a drag that started on the field', () => {
+    expect(tapFocusAction(false, false, 40)).toBe('none');
+    expect(tapFocusAction(true, true, 40)).toBe('none');
   });
 });

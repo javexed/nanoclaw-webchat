@@ -13,6 +13,12 @@
 // keyboard that is gone. Nothing fires for that, so the recovery is on the
 // tap: a tap on a field that already has focus re-focuses it inside the
 // gesture, which makes iOS raise the keyboard again.
+//
+// And iOS skips the click of a tap when the page changes on screen during it
+// (it reads the tap as a hover). While an agent works, the thinking bubble
+// changes constantly, so a tap on the composer often never focuses it: no
+// keyboard, however many times you tap. A tap that ends on an unfocused field
+// therefore focuses it directly.
 
 /** Input types that take typed text (and so raise the soft keyboard). */
 const TEXT_INPUT_TYPES = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'password', 'number']);
@@ -47,4 +53,18 @@ export function refocusTextEntry(el: FocusLike | null | undefined): boolean {
   el!.blur?.();
   el!.focus?.({ preventScroll: true });
   return true;
+}
+
+/** Finger travel, in CSS px, past which a touch is a scroll or drag, not a tap. */
+const TAP_SLOP_PX = 10;
+
+/**
+ * What a tap that ended on a text field should do: re-focus a field that had
+ * focus (a keyboard iOS dropped), focus one that did not get it (a click iOS
+ * skipped), or nothing for a drag or a field that is already fine.
+ */
+export function tapFocusAction(wasFocused: boolean, isFocused: boolean, movedPx: number): 'refocus' | 'focus' | 'none' {
+  if (movedPx > TAP_SLOP_PX) return 'none';
+  if (wasFocused) return 'refocus';
+  return isFocused ? 'none' : 'focus';
 }
