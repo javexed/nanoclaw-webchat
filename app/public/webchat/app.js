@@ -24224,6 +24224,10 @@ function tapFocusAction(wasFocused, isFocused, movedPx) {
 	if (wasFocused) return "refocus";
 	return isFocused ? "none" : "focus";
 }
+/** The page should be put back to the top: it is scrolled and no field holds the keyboard. */
+function isStrayPageScroll(scrollX, scrollY, active) {
+	return (scrollX !== 0 || scrollY !== 0) && !isTextEntry(active);
+}
 // src/boot.ts
 /**
 * On returning to a visible tab: reconnect if the socket dropped, otherwise
@@ -24267,6 +24271,22 @@ function wireResumeFocusRelease() {
 	window.addEventListener("blur", (e) => {
 		if (e.target === window) release();
 	});
+	const unscroll = () => {
+		if (isStrayPageScroll(window.scrollX, window.scrollY, document.activeElement)) window.scrollTo(0, 0);
+	};
+	const unscrollSoon = () => {
+		requestAnimationFrame(unscroll);
+		setTimeout(unscroll, 350);
+	};
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "visible") unscrollSoon();
+	});
+	window.addEventListener("focus", (e) => {
+		if (e.target === window) unscrollSoon();
+	});
+	window.addEventListener("pageshow", unscrollSoon);
+	document.addEventListener("focusout", unscrollSoon);
+	window.visualViewport?.addEventListener("resize", unscrollSoon);
 	let tap = null;
 	document.addEventListener("touchstart", (e) => {
 		const target = e.target;

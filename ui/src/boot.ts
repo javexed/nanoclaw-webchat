@@ -15,7 +15,13 @@ import { closeAgentDetail } from './features/agents.js';
 import { closeMcpDetail } from './features/mcp.js';
 import { closeModelDetail } from './features/models.js';
 import { refreshPlatformTokenIfHinted } from './core/platform-token.js';
-import { isTextEntry, refocusTextEntry, releaseTextFocus, tapFocusAction } from './core/resume-focus.js';
+import {
+  isStrayPageScroll,
+  isTextEntry,
+  refocusTextEntry,
+  releaseTextFocus,
+  tapFocusAction,
+} from './core/resume-focus.js';
 
 /**
  * On returning to a visible tab: reconnect if the socket dropped, otherwise
@@ -69,6 +75,24 @@ export function wireResumeFocusRelease(): void {
   window.addEventListener('blur', (e) => {
     if (e.target === window) release();
   });
+  // A page left scrolled after the keyboard went (core/resume-focus.ts): put it back.
+  const unscroll = () => {
+    if (isStrayPageScroll(window.scrollX, window.scrollY, document.activeElement as HTMLElement | null))
+      window.scrollTo(0, 0);
+  };
+  const unscrollSoon = () => {
+    requestAnimationFrame(unscroll);
+    setTimeout(unscroll, 350);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') unscrollSoon();
+  });
+  window.addEventListener('focus', (e) => {
+    if (e.target === window) unscrollSoon();
+  });
+  window.addEventListener('pageshow', unscrollSoon);
+  document.addEventListener('focusout', unscrollSoon);
+  window.visualViewport?.addEventListener('resize', unscrollSoon);
   // A tap on a text field focuses it from inside the gesture, which iOS lets
   // raise the keyboard. See core/resume-focus.ts tapFocusAction.
   let tap: { target: Element; wasFocused: boolean; x: number; y: number } | null = null;

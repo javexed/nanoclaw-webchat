@@ -19,6 +19,14 @@
 // changes constantly, so a tap on the composer often never focuses it: no
 // keyboard, however many times you tap. A tap that ends on an unfocused field
 // therefore focuses it directly.
+//
+// The app fills exactly one screen and only its panes scroll, never the page.
+// iOS scrolls the page up to show a focused field above the keyboard; switch
+// apps at that moment and it can come back still scrolled while drawing as if
+// it were not. Taps are then placed that far below what you see, land past
+// the content on the bare root, and nothing responds while scrolling still
+// works. With no field focused, a scrolled page is always this leftover, so
+// it is put back.
 
 /** Input types that take typed text (and so raise the soft keyboard). */
 const TEXT_INPUT_TYPES = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'password', 'number']);
@@ -67,4 +75,9 @@ export function tapFocusAction(wasFocused: boolean, isFocused: boolean, movedPx:
   if (movedPx > TAP_SLOP_PX) return 'none';
   if (wasFocused) return 'refocus';
   return isFocused ? 'none' : 'focus';
+}
+
+/** The page should be put back to the top: it is scrolled and no field holds the keyboard. */
+export function isStrayPageScroll(scrollX: number, scrollY: number, active: FocusLike | null | undefined): boolean {
+  return (scrollX !== 0 || scrollY !== 0) && !isTextEntry(active);
 }
