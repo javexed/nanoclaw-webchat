@@ -93,6 +93,8 @@ export function wireResumeFocusRelease(): void {
   window.addEventListener('pageshow', unscrollSoon);
   document.addEventListener('focusout', unscrollSoon);
   window.visualViewport?.addEventListener('resize', unscrollSoon);
+  // Whatever scrolled it, put it straight back.
+  window.addEventListener('scroll', unscroll, { passive: true });
   // A tap on a text field focuses it from inside the gesture, which iOS lets
   // raise the keyboard. See core/resume-focus.ts tapFocusAction.
   let tap: { target: Element; wasFocused: boolean; x: number; y: number } | null = null;

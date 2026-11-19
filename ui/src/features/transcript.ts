@@ -11,17 +11,13 @@ import { createApp } from 'vue';
 import Transcript from './Transcript.vue';
 import CodeToolbar from './CodeToolbar.vue';
 import { $ } from '../core/dom.js';
+import { isTextEntry } from '../core/resume-focus.js';
 import { CODE_CLAMP_LINES, lineCount } from '../core/long-text.js';
 import { mountIsland } from '../core/island.js';
 import { state } from '../core/state.js';
 import { showToast } from '../core/toast.js';
 import { apiJson } from '../core/api.js';
-import {
-  messages,
-  nextKey,
-  thinkingTurns,
-  turnFor,
-} from './transcript-state.js';
+import { messages, nextKey, thinkingTurns, turnFor } from './transcript-state.js';
 import type { MsgRow } from './transcript-state.js';
 import { traceHasContent, traceViewFromTurn, type TraceView } from './turn-trace-view.js';
 
@@ -444,8 +440,12 @@ export async function jumpToMessage(messageId?: any) {
 export function scrollToBottom(instant?: any) {
   const el = $('#messages')!;
   el.scrollTo({ top: el.scrollHeight, behavior: instant ? 'instant' : 'smooth' });
-  // Also scroll window for mobile where body scrolls instead of #messages
-  window.scrollTo({ top: document.body.scrollHeight, behavior: instant ? 'instant' : 'smooth' });
+  // The page itself never scrolls (#app is one screen; #messages is the scroller).
+  // Only with a field focused does it move, iOS lifting the composer above the
+  // keyboard, and following the bottom keeps the composer in view then. Scrolled
+  // otherwise, iOS draws it unmoved but places taps that far down, so none land.
+  if (isTextEntry(document.activeElement as HTMLElement | null))
+    window.scrollTo({ top: document.body.scrollHeight, behavior: instant ? 'instant' : 'smooth' });
 }
 
 export function isNearBottom() {
