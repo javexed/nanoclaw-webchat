@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { isTextEntry, releaseTextFocus } from './resume-focus.js';
+import { isTextEntry, refocusTextEntry, releaseTextFocus } from './resume-focus.js';
 
 describe('isTextEntry', () => {
   it('counts the fields that raise a keyboard', () => {
@@ -32,5 +32,24 @@ describe('releaseTextFocus', () => {
     expect(releaseTextFocus({ tagName: 'BUTTON', blur })).toBe(false);
     expect(blur).not.toHaveBeenCalled();
     expect(releaseTextFocus(undefined)).toBe(false);
+  });
+});
+
+describe('refocusTextEntry', () => {
+  it('blurs then focuses a text field, keeping the scroll where it is', () => {
+    const calls: string[] = [];
+    const el = {
+      tagName: 'TEXTAREA',
+      blur: () => calls.push('blur'),
+      focus: (o?: { preventScroll?: boolean }) => calls.push(`focus:${o?.preventScroll}`),
+    };
+    expect(refocusTextEntry(el)).toBe(true);
+    expect(calls).toEqual(['blur', 'focus:true']);
+  });
+
+  it('ignores anything without a caret', () => {
+    const focus = vi.fn();
+    expect(refocusTextEntry({ tagName: 'BUTTON', focus })).toBe(false);
+    expect(focus).not.toHaveBeenCalled();
   });
 });

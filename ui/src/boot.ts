@@ -15,7 +15,7 @@ import { closeAgentDetail } from './features/agents.js';
 import { closeMcpDetail } from './features/mcp.js';
 import { closeModelDetail } from './features/models.js';
 import { refreshPlatformTokenIfHinted } from './core/platform-token.js';
-import { releaseTextFocus } from './core/resume-focus.js';
+import { isTextEntry, refocusTextEntry, releaseTextFocus } from './core/resume-focus.js';
 
 /**
  * On returning to a visible tab: reconnect if the socket dropped, otherwise
@@ -66,6 +66,28 @@ export function wireResumeFocusRelease(): void {
   const release = () => void releaseTextFocus(document.activeElement as HTMLElement | null);
   document.addEventListener('visibilitychange', release);
   window.addEventListener('pagehide', release);
+  window.addEventListener('blur', (e) => {
+    if (e.target === window) release();
+  });
+  // A tap on the field that already has focus: re-focus inside the gesture so
+  // a keyboard iOS dropped comes back.
+  let refocus: Element | null = null;
+  document.addEventListener(
+    'touchstart',
+    (e) => {
+      const target = e.target as Element | null;
+      refocus = target && target === document.activeElement && isTextEntry(target as HTMLElement) ? target : null;
+    },
+    { capture: true, passive: true },
+  );
+  document.addEventListener(
+    'touchend',
+    (e) => {
+      if (refocus && e.target === refocus) refocusTextEntry(refocus as HTMLElement);
+      refocus = null;
+    },
+    { capture: true, passive: true },
+  );
 }
 
 /**

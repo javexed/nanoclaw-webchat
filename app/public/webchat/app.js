@@ -24205,6 +24205,13 @@ function releaseTextFocus(active) {
 	active.blur?.();
 	return true;
 }
+/** Blur then focus a text field, so iOS raises its keyboard. Must run inside a tap. */
+function refocusTextEntry(el) {
+	if (!isTextEntry(el)) return false;
+	el.blur?.();
+	el.focus?.({ preventScroll: true });
+	return true;
+}
 // src/boot.ts
 /**
 * On returning to a visible tab: reconnect if the socket dropped, otherwise
@@ -24245,6 +24252,24 @@ function wireResumeFocusRelease() {
 	const release = () => void releaseTextFocus(document.activeElement);
 	document.addEventListener("visibilitychange", release);
 	window.addEventListener("pagehide", release);
+	window.addEventListener("blur", (e) => {
+		if (e.target === window) release();
+	});
+	let refocus = null;
+	document.addEventListener("touchstart", (e) => {
+		const target = e.target;
+		refocus = target && target === document.activeElement && isTextEntry(target) ? target : null;
+	}, {
+		capture: true,
+		passive: true
+	});
+	document.addEventListener("touchend", (e) => {
+		if (refocus && e.target === refocus) refocusTextEntry(refocus);
+		refocus = null;
+	}, {
+		capture: true,
+		passive: true
+	});
 }
 /**
 * The manage-view tab strip. Static markup, so this binds once at boot.

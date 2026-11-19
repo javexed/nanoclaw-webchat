@@ -7,6 +7,12 @@
 // back, in case iOS froze the page before the first blur ran — means the next
 // tap focuses the field afresh and the keyboard opens. A draft is untouched;
 // blur keeps the field's value.
+//
+// iOS can also drop the keyboard while the app stays in front (seen when the
+// VPN reconnects): the field keeps focus and the window stays sized for a
+// keyboard that is gone. Nothing fires for that, so the recovery is on the
+// tap: a tap on a field that already has focus re-focuses it inside the
+// gesture, which makes iOS raise the keyboard again.
 
 /** Input types that take typed text (and so raise the soft keyboard). */
 const TEXT_INPUT_TYPES = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'password', 'number']);
@@ -16,6 +22,7 @@ interface FocusLike {
   type?: string;
   isContentEditable?: boolean;
   blur?: () => void;
+  focus?: (options?: { preventScroll?: boolean }) => void;
 }
 
 /** True for an element that holds a text caret: a textarea, a text input, or contenteditable. */
@@ -31,5 +38,13 @@ export function isTextEntry(el: FocusLike | null | undefined): boolean {
 export function releaseTextFocus(active: FocusLike | null | undefined): boolean {
   if (!isTextEntry(active)) return false;
   active!.blur?.();
+  return true;
+}
+
+/** Blur then focus a text field, so iOS raises its keyboard. Must run inside a tap. */
+export function refocusTextEntry(el: FocusLike | null | undefined): boolean {
+  if (!isTextEntry(el)) return false;
+  el!.blur?.();
+  el!.focus?.({ preventScroll: true });
   return true;
 }
