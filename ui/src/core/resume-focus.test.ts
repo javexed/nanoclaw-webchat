@@ -36,15 +36,15 @@ describe('releaseTextFocus', () => {
 });
 
 describe('refocusTextEntry', () => {
-  it('blurs then focuses a text field, keeping the scroll where it is', () => {
+  it('blurs then focuses a text field', () => {
     const calls: string[] = [];
     const el = {
       tagName: 'TEXTAREA',
       blur: () => calls.push('blur'),
-      focus: (o?: { preventScroll?: boolean }) => calls.push(`focus:${o?.preventScroll}`),
+      focus: () => calls.push('focus'),
     };
     expect(refocusTextEntry(el)).toBe(true);
-    expect(calls).toEqual(['blur', 'focus:true']);
+    expect(calls).toEqual(['blur', 'focus']);
   });
 
   it('ignores anything without a caret', () => {

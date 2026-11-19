@@ -36,7 +36,7 @@ interface FocusLike {
   type?: string;
   isContentEditable?: boolean;
   blur?: () => void;
-  focus?: (options?: { preventScroll?: boolean }) => void;
+  focus?: () => void;
 }
 
 /** True for an element that holds a text caret: a textarea, a text input, or contenteditable. */
@@ -59,7 +59,8 @@ export function releaseTextFocus(active: FocusLike | null | undefined): boolean 
 export function refocusTextEntry(el: FocusLike | null | undefined): boolean {
   if (!isTextEntry(el)) return false;
   el!.blur?.();
-  el!.focus?.({ preventScroll: true });
+  // No preventScroll: iOS lifts the field above the keyboard by scrolling.
+  el!.focus?.();
   return true;
 }
 

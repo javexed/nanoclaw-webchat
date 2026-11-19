@@ -24209,7 +24209,7 @@ function releaseTextFocus(active) {
 function refocusTextEntry(el) {
 	if (!isTextEntry(el)) return false;
 	el.blur?.();
-	el.focus?.({ preventScroll: true });
+	el.focus?.();
 	return true;
 }
 /** Finger travel, in CSS px, past which a touch is a scroll or drag, not a tap. */
@@ -24307,7 +24307,7 @@ function wireResumeFocusRelease() {
 		const moved = tap && t ? Math.hypot(t.clientX - tap.x, t.clientY - tap.y) : 0;
 		const action = tap && el && e.target === el ? tapFocusAction(tap.wasFocused, el === document.activeElement, moved) : "none";
 		if (action === "refocus") refocusTextEntry(el);
-		else if (action === "focus") el?.focus({ preventScroll: true });
+		else if (action === "focus") el?.focus();
 		tap = null;
 	}, {
 		capture: true,

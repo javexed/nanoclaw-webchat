@@ -117,7 +117,8 @@ export function wireResumeFocusRelease(): void {
       const action =
         tap && el && e.target === el ? tapFocusAction(tap.wasFocused, el === document.activeElement, moved) : 'none';
       if (action === 'refocus') refocusTextEntry(el);
-      else if (action === 'focus') el?.focus({ preventScroll: true });
+      // No preventScroll: iOS lifts the field above the keyboard by scrolling.
+      else if (action === 'focus') el?.focus();
       tap = null;
     },
     { capture: true, passive: true },
