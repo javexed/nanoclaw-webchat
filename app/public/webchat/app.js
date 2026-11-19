@@ -3701,6 +3701,55 @@ var CodeToolbar_default = /* @__PURE__ */ defineComponent({
 		};
 	}
 });
+// src/core/resume-focus.ts
+/** Input types that take typed text (and so raise the soft keyboard). */
+var TEXT_INPUT_TYPES = /* @__PURE__ */ new Set([
+	"",
+	"text",
+	"search",
+	"email",
+	"url",
+	"tel",
+	"password",
+	"number"
+]);
+/** True for an element that holds a text caret: a textarea, a text input, or contenteditable. */
+function isTextEntry(el) {
+	if (!el) return false;
+	if (el.isContentEditable) return true;
+	const tag = (el.tagName ?? "").toUpperCase();
+	if (tag === "TEXTAREA") return true;
+	return tag === "INPUT" && TEXT_INPUT_TYPES.has((el.type ?? "").toLowerCase());
+}
+/** Blur the focused text field, if there is one. Returns whether it did. */
+function releaseTextFocus(active) {
+	if (!isTextEntry(active)) return false;
+	active.blur?.();
+	return true;
+}
+/** Blur then focus a text field, so iOS raises its keyboard. Must run inside a tap. */
+function refocusTextEntry(el) {
+	if (!isTextEntry(el)) return false;
+	el.blur?.();
+	el.focus?.();
+	return true;
+}
+/** Finger travel, in CSS px, past which a touch is a scroll or drag, not a tap. */
+var TAP_SLOP_PX = 10;
+/**
+* What a tap that ended on a text field should do: re-focus a field that had
+* focus (a keyboard iOS dropped), focus one that did not get it (a click iOS
+* skipped), or nothing for a drag or a field that is already fine.
+*/
+function tapFocusAction(wasFocused, isFocused, movedPx) {
+	if (movedPx > TAP_SLOP_PX) return "none";
+	if (wasFocused) return "refocus";
+	return isFocused ? "none" : "focus";
+}
+/** The page should be put back to the top: it is scrolled and no field holds the keyboard. */
+function isStrayPageScroll(scrollX, scrollY, active) {
+	return (scrollX !== 0 || scrollY !== 0) && !isTextEntry(active);
+}
 // src/features/transcript.ts
 var deps$16 = {};
 /** Wire the composition-root helpers the transcript calls. Call once at startup. */
@@ -4023,7 +4072,7 @@ function scrollToBottom(instant) {
 		top: el.scrollHeight,
 		behavior: instant ? "instant" : "smooth"
 	});
-	window.scrollTo({
+	if (isTextEntry(document.activeElement)) window.scrollTo({
 		top: document.body.scrollHeight,
 		behavior: instant ? "instant" : "smooth"
 	});
@@ -24203,39 +24252,6 @@ function handleStatusEvent(msg) {
 			appendSystem(msg.text || "The agent stopped responding. You may want to resend your message.");
 	}
 }
-// src/core/resume-focus.ts
-/** Input types that take typed text (and so raise the soft keyboard). */
-var TEXT_INPUT_TYPES = /* @__PURE__ */ new Set([
-	"",
-	"text",
-	"search",
-	"email",
-	"url",
-	"tel",
-	"password",
-	"number"
-]);
-/** True for an element that holds a text caret: a textarea, a text input, or contenteditable. */
-function isTextEntry(el) {
-	if (!el) return false;
-	if (el.isContentEditable) return true;
-	const tag = (el.tagName ?? "").toUpperCase();
-	if (tag === "TEXTAREA") return true;
-	return tag === "INPUT" && TEXT_INPUT_TYPES.has((el.type ?? "").toLowerCase());
-}
-/** Blur the focused text field, if there is one. Returns whether it did. */
-function releaseTextFocus(active) {
-	if (!isTextEntry(active)) return false;
-	active.blur?.();
-	return true;
-}
-/** Blur then focus a text field, so iOS raises its keyboard. Must run inside a tap. */
-function refocusTextEntry(el) {
-	if (!isTextEntry(el)) return false;
-	el.blur?.();
-	el.focus?.({ preventScroll: true });
-	return true;
-}
 // src/boot.ts
 /**
 * On returning to a visible tab: reconnect if the socket dropped, otherwise
@@ -24279,17 +24295,45 @@ function wireResumeFocusRelease() {
 	window.addEventListener("blur", (e) => {
 		if (e.target === window) release();
 	});
-	let refocus = null;
+	const unscroll = () => {
+		if (isStrayPageScroll(window.scrollX, window.scrollY, document.activeElement)) window.scrollTo(0, 0);
+	};
+	const unscrollSoon = () => {
+		requestAnimationFrame(unscroll);
+		setTimeout(unscroll, 350);
+	};
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "visible") unscrollSoon();
+	});
+	window.addEventListener("focus", (e) => {
+		if (e.target === window) unscrollSoon();
+	});
+	window.addEventListener("pageshow", unscrollSoon);
+	document.addEventListener("focusout", unscrollSoon);
+	window.visualViewport?.addEventListener("resize", unscrollSoon);
+	window.addEventListener("scroll", unscroll, { passive: true });
+	let tap = null;
 	document.addEventListener("touchstart", (e) => {
 		const target = e.target;
-		refocus = target && target === document.activeElement && isTextEntry(target) ? target : null;
+		const t = e.touches[0];
+		tap = target && t && e.touches.length === 1 && isTextEntry(target) ? {
+			target,
+			wasFocused: target === document.activeElement,
+			x: t.clientX,
+			y: t.clientY
+		} : null;
 	}, {
 		capture: true,
 		passive: true
 	});
 	document.addEventListener("touchend", (e) => {
-		if (refocus && e.target === refocus) refocusTextEntry(refocus);
-		refocus = null;
+		const t = e.changedTouches[0];
+		const el = tap?.target;
+		const moved = tap && t ? Math.hypot(t.clientX - tap.x, t.clientY - tap.y) : 0;
+		const action = tap && el && e.target === el ? tapFocusAction(tap.wasFocused, el === document.activeElement, moved) : "none";
+		if (action === "refocus") refocusTextEntry(el);
+		else if (action === "focus") el?.focus();
+		tap = null;
 	}, {
 		capture: true,
 		passive: true

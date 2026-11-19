@@ -15,7 +15,13 @@ import { closeAgentDetail } from './features/agents.js';
 import { closeMcpDetail } from './features/mcp.js';
 import { closeModelDetail } from './features/models.js';
 import { refreshPlatformTokenIfHinted } from './core/platform-token.js';
-import { isTextEntry, refocusTextEntry, releaseTextFocus } from './core/resume-focus.js';
+import {
+  isStrayPageScroll,
+  isTextEntry,
+  refocusTextEntry,
+  releaseTextFocus,
+  tapFocusAction,
+} from './core/resume-focus.js';
 
 /**
  * On returning to a visible tab: reconnect if the socket dropped, otherwise
@@ -69,22 +75,53 @@ export function wireResumeFocusRelease(): void {
   window.addEventListener('blur', (e) => {
     if (e.target === window) release();
   });
-  // A tap on the field that already has focus: re-focus inside the gesture so
-  // a keyboard iOS dropped comes back.
-  let refocus: Element | null = null;
+  // A page left scrolled after the keyboard went (core/resume-focus.ts): put it back.
+  const unscroll = () => {
+    if (isStrayPageScroll(window.scrollX, window.scrollY, document.activeElement as HTMLElement | null))
+      window.scrollTo(0, 0);
+  };
+  const unscrollSoon = () => {
+    requestAnimationFrame(unscroll);
+    setTimeout(unscroll, 350);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') unscrollSoon();
+  });
+  window.addEventListener('focus', (e) => {
+    if (e.target === window) unscrollSoon();
+  });
+  window.addEventListener('pageshow', unscrollSoon);
+  document.addEventListener('focusout', unscrollSoon);
+  window.visualViewport?.addEventListener('resize', unscrollSoon);
+  // Whatever scrolled it, put it straight back.
+  window.addEventListener('scroll', unscroll, { passive: true });
+  // A tap on a text field focuses it from inside the gesture, which iOS lets
+  // raise the keyboard. See core/resume-focus.ts tapFocusAction.
+  let tap: { target: Element; wasFocused: boolean; x: number; y: number } | null = null;
   document.addEventListener(
     'touchstart',
     (e) => {
       const target = e.target as Element | null;
-      refocus = target && target === document.activeElement && isTextEntry(target as HTMLElement) ? target : null;
+      const t = e.touches[0];
+      tap =
+        target && t && e.touches.length === 1 && isTextEntry(target as HTMLElement)
+          ? { target, wasFocused: target === document.activeElement, x: t.clientX, y: t.clientY }
+          : null;
     },
     { capture: true, passive: true },
   );
   document.addEventListener(
     'touchend',
     (e) => {
-      if (refocus && e.target === refocus) refocusTextEntry(refocus as HTMLElement);
-      refocus = null;
+      const t = e.changedTouches[0];
+      const el = tap?.target as HTMLElement | undefined;
+      const moved = tap && t ? Math.hypot(t.clientX - tap.x, t.clientY - tap.y) : 0;
+      const action =
+        tap && el && e.target === el ? tapFocusAction(tap.wasFocused, el === document.activeElement, moved) : 'none';
+      if (action === 'refocus') refocusTextEntry(el);
+      // No preventScroll: iOS lifts the field above the keyboard by scrolling.
+      else if (action === 'focus') el?.focus();
+      tap = null;
     },
     { capture: true, passive: true },
   );
