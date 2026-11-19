@@ -3324,7 +3324,7 @@ var TurnThoughts_default = /* @__PURE__ */ defineComponent({
 				"aria-busy": load.value?.status === "loading" ? "true" : void 0
 			}, [
 				status.value ? (openBlock(), createElementBlock("div", _hoisted_3$63, [status.value === LOADING$5 ? (openBlock(), createElementBlock("span", _hoisted_4$54)) : createCommentVNode("", true), createTextVNode(toDisplayString(status.value), 1)])) : createCommentVNode("", true),
-				view.value && (unref(traceHasContent)(view.value) || empty.value) ? (openBlock(), createBlock(TraceView_default, {
+				isOpen.value && view.value && (unref(traceHasContent)(view.value) || empty.value) ? (openBlock(), createBlock(TraceView_default, {
 					key: 1,
 					view: view.value
 				}, null, 8, ["view"])) : createCommentVNode("", true),
@@ -4043,15 +4043,28 @@ function scheduleFollowScroll() {
 		if (!state.userScrolledAway) scrollToBottom();
 	});
 }
-function updateScrollButton() {
-	if (isNearBottom()) {
-		$("#scroll-bottom").hidden = true;
-		state.missedMsgCount = 0;
-		$("#unread-badge").textContent = "";
-	} else {
-		$("#scroll-bottom").hidden = false;
-		$("#unread-badge").textContent = state.missedMsgCount > 0 ? String(state.missedMsgCount) : "";
-	}
+/**
+* Keep a streaming bubble in view: at most one instant scroll per frame,
+* however many events arrive. Smooth scrolls restarted on every event kept an
+* animation (and the scroll handler) running the whole time an agent worked.
+*/
+var pendingInstantFollow = false;
+function followToBottom() {
+	if (pendingInstantFollow) return;
+	pendingInstantFollow = true;
+	requestAnimationFrame(() => {
+		pendingInstantFollow = false;
+		scrollToBottom(true);
+	});
+}
+/** Writes only what changed: a write between layout reads forces another layout. */
+function updateScrollButton(near = isNearBottom()) {
+	if (near) state.missedMsgCount = 0;
+	const btn = $("#scroll-bottom");
+	const badge = $("#unread-badge");
+	const text = !near && state.missedMsgCount > 0 ? String(state.missedMsgCount) : "";
+	if (btn.hidden !== near) btn.hidden = near;
+	if (badge.textContent !== text) badge.textContent = text;
 }
 function incrementMissedMessages() {
 	if (!isNearBottom()) {
@@ -4156,15 +4169,17 @@ var markUserScroll = () => {
 	lastUserScrollAt = Date.now();
 };
 function handleScroll() {
-	updateScrollButton();
 	const el = $("#messages");
 	if (!el) return;
+	const near = isNearBottom();
 	const elScrolls = el.scrollHeight - el.clientHeight > 4;
 	const winScrolls = document.documentElement.scrollHeight - window.innerHeight > 4;
-	if (elScrolls && el.scrollTop < 80 || winScrolls && window.scrollY < 80) loadOlderMessages();
+	const nearTop = elScrolls && el.scrollTop < 80 || winScrolls && window.scrollY < 80;
+	updateScrollButton(near);
+	if (nearTop) loadOlderMessages();
 	const now = Date.now();
 	const userDriven = now - lastUserScrollAt < 300 || now < momentumUntil;
-	if (!isNearBottom()) {
+	if (!near) {
 		if (userDriven) {
 			state.userScrolledAway = true;
 			state.forceScrollCount = 0;
@@ -4190,8 +4205,17 @@ function wireScrollTracking() {
 		if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
 		if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "PageUp" || e.key === "PageDown" || e.key === "Home" || e.key === "End" || e.key === " ") markUserScroll();
 	});
-	$("#messages")?.addEventListener("scroll", handleScroll);
-	window.addEventListener("scroll", handleScroll);
+	let scrollQueued = false;
+	const onScroll = () => {
+		if (scrollQueued) return;
+		scrollQueued = true;
+		requestAnimationFrame(() => {
+			scrollQueued = false;
+			handleScroll();
+		});
+	};
+	$("#messages")?.addEventListener("scroll", onScroll, { passive: true });
+	window.addEventListener("scroll", onScroll, { passive: true });
 }
 function applyA2aClamp(bubble, container) {
 	bubble.classList.add("a2a-clamp", "collapsed");
@@ -4240,7 +4264,7 @@ function ensureTurn(name) {
 		statusLive: false,
 		preview: ""
 	}];
-	if (shouldScroll) scrollToBottom();
+	if (shouldScroll) followToBottom();
 	return turnFor(key);
 }
 /** Click toggles the full reasoning trace. The trace rebuilds from reasoningLog
@@ -4323,7 +4347,7 @@ function pushReasoning(name, text, full) {
 			if (i !== -1) turn.feed.splice(i, 1);
 		}, REASONING_FADE_MS);
 	}, REASONING_FEED_TTL));
-	if (isNearBottom() || isForcedScroll()) scrollToBottom();
+	if (isNearBottom() || isForcedScroll()) followToBottom();
 }
 /**
 * Show (or clear, on empty text) the reply an agent is still writing. Neither
@@ -4339,7 +4363,7 @@ function setReplyPreview(name, text) {
 	}
 	const shouldScroll = isNearBottom() || isForcedScroll();
 	turn.preview = text;
-	if (shouldScroll) scrollToBottom();
+	if (shouldScroll) followToBottom();
 }
 /** Per-line fade timers, keyed by feed-line key — cancellable when the buffer
 *  trims a line early. */
