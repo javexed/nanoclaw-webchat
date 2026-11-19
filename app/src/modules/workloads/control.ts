@@ -345,6 +345,26 @@ export const deployInFlight = (workloadId: string): boolean => inFlight.has(work
 // A stack being deployed is never put to sleep (sleep.ts).
 registerDeployBusy(deployInFlight);
 
+/**
+ * Deploys of one stack never overlap. They share one scratch folder per build
+ * (builder.ts empties it first), so a second deploy started mid-build pulls
+ * the folder out from under the first one's Docker helpers, Docker recreates
+ * it owned by root, and every later deploy fails on it. Keyed by name, not
+ * id: a first `up` has no id yet.
+ */
+const deploying = new Set<string>();
+export async function oneDeployAtATime<T>(agentGroupId: string, name: string, run: () => Promise<T>): Promise<T> {
+  const key = `${agentGroupId}\0${name}`;
+  if (deploying.has(key))
+    throw new Error(`"${name}" is already deploying: wait for it to finish (\`ncl workloads status\`), then try again`);
+  deploying.add(key);
+  try {
+    return await run();
+  } finally {
+    deploying.delete(key);
+  }
+}
+
 async function deploy(w: Workload, agentGroupId: string): Promise<Workload> {
   inFlight.add(w.id);
   try {
@@ -436,6 +456,16 @@ export async function upWorkload(
   createdBy: string | null,
   approved?: string,
 ): Promise<Workload> {
+  return oneDeployAtATime(agentGroupId, name, () => upWorkloadNow(agentGroupId, name, file, createdBy, approved));
+}
+
+async function upWorkloadNow(
+  agentGroupId: string,
+  name: string,
+  file: string,
+  createdBy: string | null,
+  approved?: string,
+): Promise<Workload> {
   // A card asks the registries afresh: an owner approving `up` approves today's digests.
   const checked = await checkWorkload(agentGroupId, name, file);
   const { text, stack, existing, shape, placement } = checked;
@@ -468,6 +498,10 @@ export async function upWorkload(
 
 /** A change within the approved size and shape: no card. */
 export async function redeployWorkload(agentGroupId: string, name: string, file: string): Promise<Workload> {
+  return oneDeployAtATime(agentGroupId, name, () => redeployWorkloadNow(agentGroupId, name, file));
+}
+
+async function redeployWorkloadNow(agentGroupId: string, name: string, file: string): Promise<Workload> {
   const existing = await findWorkload(agentGroupId, name);
   if (!existing)
     throw new Error(`no workload "${name}" yet: the first deploy is \`ncl workloads up\` (needs an approval)`);
@@ -491,6 +525,10 @@ export async function redeployWorkload(agentGroupId: string, name: string, file:
  * held to the approved Dockerfiles and args like any start, so no card.
  */
 export async function redeployApproved(agentGroupId: string, name: string): Promise<Workload> {
+  return oneDeployAtATime(agentGroupId, name, () => redeployApprovedNow(agentGroupId, name));
+}
+
+async function redeployApprovedNow(agentGroupId: string, name: string): Promise<Workload> {
   const w = await own(agentGroupId, name);
   requireWorkloads();
   assertDiskRoom(agentGroupId, (await quotaFor(agentGroupId)).diskGb);
@@ -610,6 +648,10 @@ const releaseEgress = (agentGroupId: string): Promise<void> =>
   );
 
 export async function startWorkload(agentGroupId: string, name: string): Promise<Workload> {
+  return oneDeployAtATime(agentGroupId, name, () => startWorkloadNow(agentGroupId, name));
+}
+
+async function startWorkloadNow(agentGroupId: string, name: string): Promise<Workload> {
   const w = await own(agentGroupId, name);
   if (w.state !== 'stopped' && w.state !== 'failed') return w;
   // Asleep: its containers are there, so a start is enough (no rebuild).
