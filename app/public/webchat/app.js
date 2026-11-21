@@ -26130,6 +26130,27 @@ function syncAdminGroups() {
 		const blocks = group.querySelectorAll(".settings-credentials, .settings-feature");
 		group.hidden = blocks.length > 0 && [...blocks].every((b) => b.hasAttribute("hidden"));
 	}
+	const tabs = [...document.querySelectorAll("#admin .admin-tabs [data-admin-tab]")];
+	for (const tab of tabs) tab.hidden = adminGroupsFor(tab.dataset.adminTab).every((g) => g.hidden);
+	const current = tabs.find((t) => t.classList.contains("active"));
+	if (!current || current.hidden) setAdminTab(tabs.find((t) => !t.hidden)?.dataset.adminTab);
+}
+function adminGroupsFor(tab) {
+	return [...document.querySelectorAll(`#admin .admin-group[data-admin-tab="${tab}"]`)];
+}
+/** Show one tab's groups. Uses a class, not `hidden`: `hidden` on a group
+*  belongs to syncAdminGroups (permission), and the two must not overwrite each other. */
+function setAdminTab(name) {
+	for (const tab of document.querySelectorAll("#admin .admin-tabs [data-admin-tab]")) {
+		const on = tab.dataset.adminTab === name;
+		tab.classList.toggle("active", on);
+		tab.setAttribute("aria-selected", on ? "true" : "false");
+	}
+	for (const group of document.querySelectorAll("#admin .admin-group")) group.classList.toggle("tab-off", group.dataset.adminTab !== name);
+}
+function wireAdminTabs() {
+	for (const tab of document.querySelectorAll("#admin .admin-tabs [data-admin-tab]")) tab.addEventListener("click", () => setAdminTab(tab.dataset.adminTab));
+	setAdminTab("access");
 }
 function openAdmin() {
 	openFullView(() => {
@@ -28187,6 +28208,7 @@ wireListSearch("#room-create-agent-search", createAgentQuery);
 wireListSearch("#agent-skills-search", agentSkillsQuery);
 $("#perms-exit").addEventListener("click", togglePermissions);
 $("#admin-exit").addEventListener("click", toggleAdmin);
+wireAdminTabs();
 $("#signin-exit").addEventListener("click", toggleSigninPage);
 $("#perms-refresh").addEventListener("click", refreshPermissions);
 wirePermsNew();

@@ -58,7 +58,7 @@ import {
   wireRoutingProfiles,
 } from './features/routing.js';
 
-import { toggleAdmin } from './features/admin.js';
+import { toggleAdmin, wireAdminTabs } from './features/admin.js';
 import { toggleSigninPage } from './features/signin-page.js';
 import {
   permsRefreshCreateUI,
@@ -568,6 +568,7 @@ wireListSearch('#agent-skills-search', agentSkillsQuery);
 // Permissions / admin / sign-in view chrome.
 $('#perms-exit')!.addEventListener('click', togglePermissions);
 $('#admin-exit')!.addEventListener('click', toggleAdmin);
+wireAdminTabs();
 $('#signin-exit')!.addEventListener('click', toggleSigninPage);
 $('#perms-refresh')!.addEventListener('click', refreshPermissions);
 wirePermsNew();
