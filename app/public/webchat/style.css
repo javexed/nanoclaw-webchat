@@ -26,16 +26,16 @@
 /* Dark theme (default) */
 :root,
 [data-theme='dark'] {
-  --bg: #0f0f1a;
-  --surface: #1a1a2e;
-  --surface2: #16213e;
-  --accent: #4fc3f7;
-  --accent2: #69f0ae;
-  --text: #e0e0e0;
-  /* #999, not #888: #888-on-surface (4.21:1) fails AA. */
-  --text-dim: #999;
+  --bg: #121419;
+  --surface: #1a1d24;
+  --surface2: #21252e;
+  --accent: #5cb8f0;
+  --accent2: #4cc38a;
+  --text: #e7e9ed;
+  /* Not darker than this: dimmer greys on surface fail AA (4.5:1). */
+  --text-dim: #9aa3b0;
   --agent: #ffd54f;
-  --border: #2a2a4a;
+  --border: #2c313b;
   --mine-bubble: #2c4a6e;
   --mine-text: var(--text);
   --agent-bubble-bg: #2d2a1a;
@@ -44,34 +44,34 @@
   --delete-color: #ff5252;
   /* Stronger variants used as foreground text on tinted backgrounds.
      Brighter than the base accents so 30%-tint chips/cells clear AA. */
-  --accent-strong: #7fd6ff;
-  --accent2-strong: #8ff8c0;
+  --accent-strong: #8fd0f6;
+  --accent2-strong: #6fd6a2;
   --delete-strong: #ff8a80;
   --danger: var(--delete-color);
   /* Semantic status. The -strong variants are the readable-on-tint foreground
      (cf. accent-strong). */
-  --success: #3fb950;
-  --success-strong: #56d364;
+  --success: #4cc38a;
+  --success-strong: #6fd6a2;
   --warning: #e3b341;
   --warning-strong: #f0c674;
   /* Foreground text on a filled accent / danger surface (e.g. primary button). */
-  --on-accent: #000;
+  --on-accent: #0b1220;
   --on-danger: #fff;
   --shadow: rgba(0, 0, 0, 0.3);
 }
 
 /* Light theme */
 [data-theme='light'] {
-  --bg: #f5f5f5;
+  --bg: #f6f7f9;
   --surface: #ffffff;
-  --surface2: #e8edf2;
-  --accent: #1976d2;
-  --accent2: #2e7d32;
-  --text: #1a1a1a;
-  --text-dim: #666;
+  --surface2: #eef1f5;
+  --accent: #1f6fd1;
+  --accent2: #1a7f37;
+  --text: #1b1f24;
+  --text-dim: #5b6470;
   --agent: #f59f00;
-  --border: #d0d7de;
-  --mine-bubble: #1976d2;
+  --border: #d9dee5;
+  --mine-bubble: #1f6fd1;
   --mine-text: #fff;
   --agent-bubble-bg: #fff3cd;
   --code-bg: rgba(0, 0, 0, 0.06);
@@ -96,16 +96,16 @@
 /* System theme */
 @media (prefers-color-scheme: light) {
   [data-theme='system'] {
-    --bg: #f5f5f5;
+    --bg: #f6f7f9;
     --surface: #ffffff;
-    --surface2: #e8edf2;
-    --accent: #1976d2;
-    --accent2: #2e7d32;
-    --text: #1a1a1a;
-    --text-dim: #666;
+    --surface2: #eef1f5;
+    --accent: #1f6fd1;
+    --accent2: #1a7f37;
+    --text: #1b1f24;
+    --text-dim: #5b6470;
     --agent: #f59f00;
-    --border: #d0d7de;
-    --mine-bubble: #1976d2;
+    --border: #d9dee5;
+    --mine-bubble: #1f6fd1;
     --mine-text: #fff;
     --agent-bubble-bg: #fff3cd;
     --code-bg: rgba(0, 0, 0, 0.06);
@@ -1769,8 +1769,8 @@ button:focus-visible {
   /* Resting state uses the theme-tuned secondary token, not opacity of the
      inherited --text. opacity-dimming blended the icon toward the background,
      which read as "very dark" on the dark composer surface (light --text@0.6
-     ≈ mid-gray on #1a1a2e). --text-dim is purpose-built per theme (dark #999,
-     light #666) and clears AA; hover lifts to full --text for affordance. */
+     ≈ mid-gray on #1a1d24). --text-dim is purpose-built per theme (dark #9aa3b0,
+     light #5b6470) and clears AA; hover lifts to full --text for affordance. */
   color: var(--text-dim);
   transition:
     color 0.15s,
@@ -3207,32 +3207,37 @@ a.lightbox-btn {
   flex-direction: column;
   gap: 12px;
 }
-/* Agent-detail sub-tabs — tuck the less-frequently-changed Instructions behind
-   a tab so the panel stays focused on the settings people actually touch. */
+/* Sub-tabs (agent detail, Admin) — a segmented control: each tab holds a
+   handful of related sections so no page is one long run of them. */
 .agent-subtabs {
   display: flex;
-  gap: 2px;
-  border-bottom: 1px solid var(--border);
+  gap: 3px;
+  padding: 3px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
 }
 .agent-subtab {
+  flex: 1;
+  min-height: 34px;
   background: none;
   border: none;
-  padding: 6px 12px;
+  border-radius: calc(var(--radius-md) - 2px);
+  padding: 6px;
   font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text-dim);
   cursor: pointer;
-  border-bottom: 2px solid transparent;
   transition:
     color 0.15s,
-    border-color 0.15s;
+    background 0.15s;
 }
 .agent-subtab:hover {
   color: var(--text);
 }
 .agent-subtab.active {
   color: var(--text);
-  border-bottom-color: var(--accent);
+  background: color-mix(in srgb, var(--text) 10%, var(--surface2));
 }
 .agent-subtab-panel {
   display: flex;
@@ -3245,10 +3250,9 @@ a.lightbox-btn {
   gap: 4px;
 }
 .agent-detail-form .form-label {
-  font-size: var(--fs-xs);
-  color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
 }
 .agent-detail-form input[type='text'],
 .agent-detail-form input[type='password'] {
@@ -6485,6 +6489,13 @@ a.skill-badge-origin:hover {
  * sizes nobody picked a number for — including a phone held either way round.
  * Below ~430px it simply yields one column. 430px is the narrowest a card can
  * get before the add-secret row inside one starts wrapping badly. */
+.admin-tabs {
+  max-width: 430px;
+  margin-bottom: 14px;
+}
+.admin-group.tab-off {
+  display: none;
+}
 .admin-columns {
   column-width: 430px;
   column-gap: 14px;
@@ -6972,8 +6983,15 @@ a.skill-badge-origin:hover {
 /* ── Agent detail accordions (MCP servers, Rooms, Instructions) ─────────────
    Collapsible sections in the agent detail form; each summary carries an
    optional count badge and a rotating chevron. */
+/* Each section is its own rounded panel rather than a row between hairlines. */
 .agent-accordion {
-  border-top: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--pre-bg);
+  padding: 0 12px;
+}
+.agent-accordion + .agent-accordion {
+  margin-top: -4px;
 }
 .agent-accordion > summary {
   display: flex;
