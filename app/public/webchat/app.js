@@ -22061,10 +22061,41 @@ async function renderToolSecrets() {
 	if (!secretsWired) {
 		secretsWired = true;
 		$("#secret-save").addEventListener("click", () => void saveToolSecret());
-		$("#secret-cancel").addEventListener("click", () => endSecretUpdate("#secret"));
+		$("#secret-cancel").addEventListener("click", () => {
+			endSecretUpdate("#secret");
+			showSecretForm(false);
+		});
+		$("#secret-open").addEventListener("click", () => {
+			showSecretForm(true);
+			$("#secret-host")?.focus();
+		});
 		wireSecretKind("#secret");
 	}
 	await loadToolSecretList();
+}
+/**
+* Admin's secret form folds behind its Add button. Closing clears what was
+* typed, so nothing sensitive lingers in a form nobody can see.
+*/
+function showSecretForm(open) {
+	const form = $("#secret-form");
+	const opener = $("#secret-open");
+	if (!form || !opener) return;
+	form.hidden = !open;
+	opener.hidden = open;
+	$("#secret-cancel").hidden = !open;
+	if (open) return;
+	for (const f of [
+		"host",
+		"value",
+		"username",
+		"password",
+		"custom-header",
+		"custom-format"
+	]) {
+		const el = $(`#secret-${f}`);
+		if (el) el.value = "";
+	}
 }
 var toolSecretsApp = null;
 /** The scope the mounted list belongs to — the remove callback reads it. */
@@ -22099,6 +22130,7 @@ var secretUpdates = {};
 * fields filled in), and the value empty: the server never sends it back.
 */
 function startSecretUpdate(p, scope, secret) {
+	if (p === "#secret") showSecretForm(true);
 	secretUpdates[p] = {
 		scope,
 		secret
@@ -22223,6 +22255,7 @@ async function saveToolSecret(scope = null, p = "#secret") {
 		if ($(`${p}-custom-format`)) $(`${p}-custom-format`).value = "";
 		showToast(update ? `Updated ${hostPattern}` : `Added ${hostPattern}`);
 		if (update) endSecretUpdate(p);
+		if (p === "#secret") showSecretForm(false);
 		if (p === "#agent-secret") await renderAgentSecrets($("#agent-secrets-section").dataset.agentId);
 		else if (scope) await renderAgentSecrets(typeof scope === "object" ? scope.agentGroupId : scope);
 		if (!scope) await loadToolSecretList(null, "#secrets-list");
