@@ -2159,10 +2159,35 @@ export async function renderToolSecrets() {
   if (!secretsWired) {
     secretsWired = true;
     $('#secret-save')!.addEventListener('click', () => void saveToolSecret());
-    $('#secret-cancel')!.addEventListener('click', () => endSecretUpdate('#secret'));
+    $('#secret-cancel')!.addEventListener('click', () => {
+      endSecretUpdate('#secret');
+      showSecretForm(false);
+    });
+    $('#secret-open')!.addEventListener('click', () => {
+      showSecretForm(true);
+      $<HTMLInputElement>('#secret-host')?.focus();
+    });
     wireSecretKind('#secret');
   }
   await loadToolSecretList();
+}
+
+/**
+ * Admin's secret form folds behind its Add button. Closing clears what was
+ * typed, so nothing sensitive lingers in a form nobody can see.
+ */
+function showSecretForm(open: boolean) {
+  const form = $('#secret-form');
+  const opener = $('#secret-open');
+  if (!form || !opener) return;
+  form.hidden = !open;
+  opener.hidden = open;
+  $('#secret-cancel')!.hidden = !open;
+  if (open) return;
+  for (const f of ['host', 'value', 'username', 'password', 'custom-header', 'custom-format']) {
+    const el = $<HTMLInputElement>(`#secret-${f}`);
+    if (el) el.value = '';
+  }
 }
 
 let toolSecretsApp: any = null;
@@ -2207,6 +2232,7 @@ const secretUpdates: Record<string, { scope: any; secret: any } | undefined> = {
  * fields filled in), and the value empty: the server never sends it back.
  */
 export function startSecretUpdate(p: string, scope: any, secret: any) {
+  if (p === '#secret') showSecretForm(true);
   secretUpdates[p] = { scope, secret };
   const host = $<HTMLInputElement>(`${p}-host`)!;
   host.value = secret.hostPattern;
@@ -2304,6 +2330,7 @@ export async function saveToolSecret(scope: any = null, p = '#secret') {
     if ($(`${p}-custom-format`)) $<HTMLInputElement>(`${p}-custom-format`)!.value = '';
     showToast(update ? `Updated ${hostPattern}` : `Added ${hostPattern}`);
     if (update) endSecretUpdate(p);
+    if (p === '#secret') showSecretForm(false);
     // The agent panel's form can add at any reach, including all-agents — so
     // it repaints by which FORM was used, not by the scope written.
     if (p === '#agent-secret') await renderAgentSecrets($('#agent-secrets-section')!.dataset.agentId);

@@ -8761,6 +8761,55 @@ body {
   stroke: var(--success);
 }
 
+/* Admin → providers: the install rows as one bordered list. Rows hide one by
+   one, so dividers come from every row's top border with the list pulled up
+   1px to swallow the first; the group goes when no row is offered. */
+.provider-group:not(:has(.install-row:not([hidden]))) {
+  display: none;
+}
+.provider-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--pre-bg);
+}
+.provider-list > * {
+  margin-top: -1px;
+  border-top: 1px solid var(--border);
+}
+.provider-list > .install-row {
+  min-height: 44px;
+  padding: 6px 12px;
+  gap: 10px;
+}
+.provider-list > .install-row .setting-label {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.provider-list > div:not(.install-row) {
+  padding: 0 12px 10px;
+  border-top: 0;
+  margin-top: 0;
+}
+.provider-list .install-badge {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  background: color-mix(in srgb, var(--success) 16%, transparent);
+}
+.provider-list .install-badge .icon {
+  display: none;
+}
+/* Admin → secrets: the form folds behind its Add button. */
+.secret-open {
+  align-self: flex-start;
+}
+
 /* ── Skills discovery (community search) ────────────────────────────────── */
 #skill-discover-search {
   width: 100%;
