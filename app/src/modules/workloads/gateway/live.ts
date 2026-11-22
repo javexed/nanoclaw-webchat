@@ -1,14 +1,15 @@
 /**
- * Which published apps the gateway serves right now: the workload runs, its
- * service has an address, the route's kind is on and can name the app's
- * address (a sleeping one too: its first request wakes it). Everything else
+ * Which published apps the gateway serves right now: the workload runs (or is
+ * being redeployed over containers that still answer), its service has an
+ * address, the route's kind is on and can name the app's address (a sleeping
+ * one too: its first request wakes it). Everything else
  * is left out of Caddy, so a stopped workload or a
  * switched-off route answers 404 at the gateway rather than reaching anything.
  * A stack on a worker is served through a relay socket over its link
  * (relay.ts), and left out while that worker is not linked.
  */
 import { LOCAL_NODE } from '../docker.js';
-import { getWorkload } from '../store.js';
+import { getWorkload, servesWhileDeploying } from '../store.js';
 import { listRoutes, type AppRoute } from '../routes.js';
 import { validSite, type GatewaySite } from './caddy.js';
 import { publishingRoute } from './publishing.js';
@@ -20,7 +21,9 @@ export async function siteFor(route: AppRoute): Promise<GatewaySite | null> {
   const w = await getWorkload(route.workloadId);
   // A sleeping stack stays served: the gateway's check wakes it (sleep.ts).
   const asleep = w?.state === 'stopped' && w.asleepAt !== null;
-  if (!w || (w.state !== 'running' && !asleep) || w.agentGroupId !== route.agentGroupId) return null;
+  // So does one being redeployed while its previous containers still answer.
+  const redeploying = w?.state === 'deploying' && servesWhileDeploying(w.id);
+  if (!w || (w.state !== 'running' && !asleep && !redeploying) || w.agentGroupId !== route.agentGroupId) return null;
   const addr = w.addresses[route.service];
   const hostname = await kind.hostnameFor(route.app).catch(() => null);
   if (!addr || !hostname) return null;

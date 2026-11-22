@@ -405,7 +405,8 @@ registerResource({
           // An agent's up only runs from a card, which always pins.
           agent ? String(args.approved ?? '') : (args.approved as string | undefined),
         );
-        if (!pub || w.state !== 'running') return view(w);
+        // A redeploy that failed leaves the previous version running, with the error: nothing new to publish.
+        if (!pub || w.state !== 'running' || w.lastError) return view(w);
         // The stack is the one the card pinned (upWorkload refused any other), so is its service.
         const input: ExposeInput = { ...pub, ...publishTarget(w.stack.compose.services, pub.service, pub.port) };
         try {

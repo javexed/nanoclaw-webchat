@@ -36,6 +36,13 @@ it.
    ones. A new image or tag, an added capability or more memory/CPU needs `up`
    (a new card).
 
+A redeploy keeps the app up: people keep using the previous version while
+the new one builds, and are switched over in the few seconds the containers
+are replaced. A build that fails changes nothing: the previous version keeps
+running, and `list` shows it `running` with an error starting "not deployed".
+So redeploy whenever a change is ready to try, tell the person once the
+result says it is live, and keep coding meanwhile.
+
 An image runs at the version approved on the card, even if its tag moves
 later: to take a newer version, run `up` again. Only public images can be
 pulled (no registry logins).
@@ -323,6 +330,9 @@ guess, and don't change the project's approach to get around one.
 
 - `check` or `up` says "refused": read each line — it names the key to change.
 - State `failed`: `ncl workloads list` shows the error; `logs` shows why.
+- `running` with an error starting "not deployed, the previous version is
+  still running": the redeploy's build failed and the app was left as it was.
+  Fix the error and redeploy; nothing needs restarting.
 - A build error starting **"Blocked during the build:"** names each host
   NanoClaw refused and why: not on your allowed hosts (ask an owner), or
   not reachable. Fix that first; the rest of the error follows from it.

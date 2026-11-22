@@ -19,6 +19,8 @@ const calls = vi.hoisted(() => ({
   compose: [] as string[][],
   built: [] as string[],
   tamper: null as null | ((dest: string) => void),
+  onBuild: null as null | (() => Promise<void>),
+  failUp: false,
 }));
 
 vi.mock('../../config.js', async (orig) => ({
@@ -34,6 +36,7 @@ vi.mock('./docker.js', async (orig) => {
     ...real,
     compose: async (_w: unknown, args: string[]) => {
       calls.compose.push(args);
+      if (calls.failUp && args[0] === 'up') throw new Error('container would not start');
       return '';
     },
     ensureNetwork: async (i: number) => `net-${i}`,
@@ -54,6 +57,7 @@ vi.mock('./builder.js', async (orig) => ({
   ensureBuilder: async () => ({ name: 'b', proxy: 'http://build:build@192.0.2.1:1', agentGroupId: 'ag' }),
   buildImage: async (_b: unknown, _spec: unknown, name: string) => {
     calls.built.push(name);
+    await calls.onBuild?.();
   },
   removeBuilder: async () => undefined,
 }));
@@ -63,7 +67,7 @@ const { runMigrations } = await import('../../db/migrations/index.js');
 const control = await import('./control.js');
 const { __setPreflightForTest } = await import('./preflight.js');
 const { builtImageName, workDir } = await import('./docker.js');
-const { listWorkloads, findWorkload } = await import('./store.js');
+const { listWorkloads, findWorkload, servesWhileDeploying } = await import('./store.js');
 
 let digest = D1;
 const ids = new Set<string>();
@@ -78,6 +82,8 @@ beforeEach(async () => {
   calls.compose = [];
   calls.built = [];
   calls.tamper = null;
+  calls.onBuild = null;
+  calls.failUp = false;
   fs.rmSync(DIR, { recursive: true, force: true });
   fs.mkdirSync(path.join(DIR, 'api'), { recursive: true });
   fs.writeFileSync(path.join(DIR, 'api', 'Dockerfile'), 'FROM node:22-slim\nCOPY . .\n');
@@ -239,6 +245,58 @@ describe('confined builds', () => {
     await control.noteUnapprovedBuild('ag-1', now + 3_600_000 + 50);
     const rows = (await getDb().all(`SELECT agent_group_id FROM workload_builds`)) as unknown[];
     expect(rows.length).toBeGreaterThan(0);
+  });
+});
+
+describe('a redeploy of a running stack', () => {
+  const BUILD = 'services:\n  api:\n    build: { context: ./api, args: { MODE: prod } }\n';
+  const running = async () => {
+    vi.stubEnv('NANOCLAW_WORKLOAD_CONFINED_BUILDS', '1');
+    write(BUILD);
+    const c = await control.checkWorkload('ag-1', 'notes', 'compose.yml');
+    const w = await control.upWorkload('ag-1', 'notes', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
+    expect(w.state).toBe('running');
+    return w;
+  };
+
+  it('keeps serving the previous version while the new one builds', async () => {
+    const w = await running();
+    let duringBuild: boolean | null = null;
+    calls.onBuild = async () => {
+      duringBuild = servesWhileDeploying(w.id);
+    };
+    const after = await control.redeployApproved('ag-1', 'notes');
+    expect(duringBuild).toBe(true);
+    expect(after.state).toBe('running');
+    expect(servesWhileDeploying(w.id)).toBe(false);
+  });
+
+  it('a first deploy has nothing to serve meanwhile', async () => {
+    let duringBuild: boolean | null = null;
+    calls.onBuild = async () => {
+      const w = await findWorkload('ag-1', 'notes');
+      duringBuild = servesWhileDeploying(w!.id);
+    };
+    await running();
+    expect(duringBuild).toBe(false);
+  });
+
+  it('a build that fails leaves the previous version running, with the error', async () => {
+    const w = await running();
+    calls.tamper = (dest) => fs.writeFileSync(path.join(dest, 'Dockerfile'), 'FROM node:22-slim\nRUN true\n');
+    const after = await control.redeployApproved('ag-1', 'notes');
+    expect(after.state).toBe('running');
+    expect(after.lastError).toMatch(/^not deployed, the previous version is still running: .*Dockerfile changed/);
+    expect(calls.compose.filter((a) => a[0] === 'up')).toHaveLength(1);
+    expect(servesWhileDeploying(w.id)).toBe(false);
+  });
+
+  it('a failure while swapping the containers is a failed stack', async () => {
+    await running();
+    calls.failUp = true;
+    const after = await control.redeployApproved('ag-1', 'notes');
+    expect(after.state).toBe('failed');
+    expect(after.lastError).toMatch(/container would not start/);
   });
 });
 
