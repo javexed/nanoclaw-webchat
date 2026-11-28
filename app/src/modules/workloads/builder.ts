@@ -159,7 +159,13 @@ export async function ensureBuilder(agentGroupId: string): Promise<Builder> {
       '4096',
       // Inside gVisor: build steps run against gVisor's own kernel, never the
       // host's, so BuildKit's user namespaces and mounts need no host
-      // exception; Docker's default seccomp and AppArmor stay on.
+      // exception; Docker's default AppArmor stays on. Docker's default
+      // seccomp profile refuses the user namespace rootless BuildKit starts
+      // in, and gVisor enforces that profile inside the sandbox since
+      // release-20261123 (--oci-seccomp defaults to true), so the builder
+      // alone runs without it. gVisor's own host-side filter still applies.
+      '--security-opt',
+      'seccomp=unconfined',
       '--runtime',
       builderRuntime(),
       '--label',
