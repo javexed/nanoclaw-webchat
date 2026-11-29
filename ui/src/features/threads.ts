@@ -7,7 +7,7 @@ import { UNDO_SECONDS } from '../core/constants.js';
 import { state } from '../core/state.js';
 import { syncUnread } from '../core/unread.js';
 import { showToast } from '../core/toast.js';
-import { apiJson } from '../core/api.js';
+import { apiJson, loadErrorText } from '../core/api.js';
 import { createApp } from 'vue';
 import ThreadSwitcher from './ThreadSwitcher.vue';
 import { openThreadMenuId, threadUndo } from './room-list-state.js';
@@ -59,23 +59,27 @@ export async function loadRoomThreads(roomId?: any) {
 }
 
 export async function loadThreadList(roomId?: any) {
+  // Only the fetch is guarded: a throw while applying the list is a client
+  // bug, and must reach the console rather than read as a failed load.
+  let threads: unknown;
   try {
-    const threads = await apiJson(`/api/rooms/${encodeURIComponent(roomId!)}/threads`);
-    if (roomId !== state.currentRoom) return; // raced past a room switch
-    const list = Array.isArray(threads) ? threads : [];
-    state.threadCache.set(roomId, list);
-    for (const t of list) {
-      syncUnread(state.threadUnread, t.thread_id, t.unread, t.unread_count, t.thread_id === state.currentThread);
-    }
-    updateThreadSyncControls(); // refresh the breadcrumb title (covers rename + late load)
+    threads = await apiJson(`/api/rooms/${encodeURIComponent(roomId!)}/threads`);
   } catch (err: any) {
     if (roomId !== state.currentRoom) return;
     state.threadCache.set(roomId, []);
     // 404 = the room is gone (e.g. deleted in another tab / this session).
     // That's stale client state, not a failure — stay quiet; the room list
     // refresh will drop it. Only real errors get a toast.
-    if (err?.status !== 404) showToast('Could not load threads', { kind: 'error' });
+    if (err?.status !== 404) showToast(loadErrorText('threads', err), { kind: 'error' });
+    return;
   }
+  if (roomId !== state.currentRoom) return; // raced past a room switch
+  const list = Array.isArray(threads) ? threads : [];
+  state.threadCache.set(roomId, list);
+  for (const t of list) {
+    syncUnread(state.threadUnread, t.thread_id, t.unread, t.unread_count, t.thread_id === state.currentThread);
+  }
+  updateThreadSyncControls(); // refresh the breadcrumb title (covers rename + late load)
 }
 
 function openThread(threadId?: any) {
@@ -232,9 +236,12 @@ async function submitThreadRename(threadId?: any, title?: any) {
 export async function deleteThreadConfirm(thread?: any, rowEl?: any) {
   const commit = async () => {
     try {
-      await apiJson(`/api/rooms/${encodeURIComponent(state.currentRoom!)}/threads/${encodeURIComponent(thread.thread_id)}`, {
-        method: 'DELETE',
-      });
+      await apiJson(
+        `/api/rooms/${encodeURIComponent(state.currentRoom!)}/threads/${encodeURIComponent(thread.thread_id)}`,
+        {
+          method: 'DELETE',
+        },
+      );
       if (state.currentThread === thread.thread_id) openThread('main');
       await loadThreadList(state.currentRoom);
       showToast('Thread deleted', { kind: 'success' });

@@ -441,6 +441,16 @@ async function apiJson(url, { method = "GET", body, headers } = {}) {
 	}
 	return data;
 }
+/**
+* A failed load's toast: what failed, and why — apiJson's message (the
+* server's error or the HTTP status), or the browser's reason when no response
+* arrived. A bare "Could not load" hides whether it was the network, the
+* session or the server.
+*/
+function loadErrorText(what, err) {
+	const why = err instanceof Error ? err.message : "";
+	return why ? `Could not load ${what}: ${why}` : `Could not load ${what}`;
+}
 // src/features/approval-card-text.ts
 /** The text the approver reads, or '' when the card has none. */
 function approvalCardText(a) {
@@ -7375,18 +7385,20 @@ async function loadRoomThreads(roomId) {
 	}
 }
 async function loadThreadList(roomId) {
+	let threads;
 	try {
-		const threads = await apiJson(`/api/rooms/${encodeURIComponent(roomId)}/threads`);
-		if (roomId !== state.currentRoom) return;
-		const list = Array.isArray(threads) ? threads : [];
-		state.threadCache.set(roomId, list);
-		for (const t of list) syncUnread(state.threadUnread, t.thread_id, t.unread, t.unread_count, t.thread_id === state.currentThread);
-		updateThreadSyncControls();
+		threads = await apiJson(`/api/rooms/${encodeURIComponent(roomId)}/threads`);
 	} catch (err) {
 		if (roomId !== state.currentRoom) return;
 		state.threadCache.set(roomId, []);
-		if (err?.status !== 404) showToast("Could not load threads", { kind: "error" });
+		if (err?.status !== 404) showToast(loadErrorText("threads", err), { kind: "error" });
+		return;
 	}
+	if (roomId !== state.currentRoom) return;
+	const list = Array.isArray(threads) ? threads : [];
+	state.threadCache.set(roomId, list);
+	for (const t of list) syncUnread(state.threadUnread, t.thread_id, t.unread, t.unread_count, t.thread_id === state.currentThread);
+	updateThreadSyncControls();
 }
 function openThread(threadId) {
 	if (!state.currentRoom || threadId === state.currentThread) return;
@@ -21255,7 +21267,10 @@ async function renderAgentSecrets(agentGroupId) {
 		members = b.members || [];
 		effective = b.effective || [];
 		workspace = b.workspace ?? null;
-	} catch {}
+	} catch (err) {
+		showToast(loadErrorText("secrets", err), { kind: "error" });
+		return;
+	}
 	const isolated = !!isolation?.isolated;
 	$("#agent-secrets-note").textContent = !isolated && isolation?.available ? "Not private yet — secrets added here would also reach other agents" : "";
 	$("#agent-secret-form").hidden = false;
@@ -22112,8 +22127,9 @@ async function loadToolSecretList(scope = null, listSel = "#secrets-list") {
 	let secrets = [];
 	try {
 		secrets = (await apiJson(toolSecretUrl(scope))).secrets || [];
-	} catch {
-		secrets = [];
+	} catch (err) {
+		showToast(loadErrorText("secrets", err), { kind: "error" });
+		return;
 	}
 	toolSecretRows.value = secrets;
 	mountToolSecrets();
@@ -22256,14 +22272,15 @@ async function saveToolSecret(scope = null, p = "#secret") {
 		showToast(update ? `Updated ${hostPattern}` : `Added ${hostPattern}`);
 		if (update) endSecretUpdate(p);
 		if (p === "#secret") showSecretForm(false);
-		if (p === "#agent-secret") await renderAgentSecrets($("#agent-secrets-section").dataset.agentId);
-		else if (scope) await renderAgentSecrets(typeof scope === "object" ? scope.agentGroupId : scope);
-		if (!scope) await loadToolSecretList(null, "#secrets-list");
 	} catch (err) {
 		showToast(err?.body?.error || (update ? "Could not update secret" : "Could not add secret"), { kind: "error" });
+		if (err?.status !== 409) return;
 	} finally {
 		btn.disabled = false;
 	}
+	if (p === "#agent-secret") await renderAgentSecrets($("#agent-secrets-section").dataset.agentId);
+	else if (scope) await renderAgentSecrets(typeof scope === "object" ? scope.agentGroupId : scope);
+	if (!scope) await loadToolSecretList(null, "#secrets-list");
 }
 async function removeToolSecret(scope, secret, listSel = "#secrets-list", agentGroupId = null) {
 	if (!await showConfirmModal({

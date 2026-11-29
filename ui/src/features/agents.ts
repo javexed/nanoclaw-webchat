@@ -65,7 +65,7 @@ import { renderAgentApps } from './apps.js';
 import { closeModelDetail, openModelPicker } from './models.js';
 import { confirmWithToggle, showConfirmModal } from './modals.js';
 import { showToast, toastError } from '../core/toast.js';
-import { authFetch, apiJson } from '../core/api.js';
+import { authFetch, apiJson, loadErrorText } from '../core/api.js';
 import { renderAgentEgressHosts, setAgentEgressHostsMode } from './network.js';
 import { state } from '../core/state.js';
 import type { Agent } from '../core/state.js';
@@ -1185,7 +1185,11 @@ export async function renderAgentSecrets(agentGroupId?: any) {
     members = b.members || [];
     effective = b.effective || [];
     workspace = b.workspace ?? null;
-  } catch {}
+  } catch (err) {
+    // Keep what is on screen: an empty list here would read as "no secrets".
+    showToast(loadErrorText('secrets', err), { kind: 'error' });
+    return;
+  }
 
   // Isolation is install policy (CREDENTIAL_ISOLATION=fleet), not a per-agent
   // switch, so only report it — and only when it is NOT private. The form is
@@ -2212,8 +2216,9 @@ export async function loadToolSecretList(scope: any = null, listSel: string | nu
   let secrets = [];
   try {
     secrets = (await apiJson(toolSecretUrl(scope))).secrets || [];
-  } catch {
-    secrets = [];
+  } catch (err) {
+    showToast(loadErrorText('secrets', err), { kind: 'error' });
+    return;
   }
   toolSecretRows.value = secrets;
   mountToolSecrets();
@@ -2331,18 +2336,23 @@ export async function saveToolSecret(scope: any = null, p = '#secret') {
     showToast(update ? `Updated ${hostPattern}` : `Added ${hostPattern}`);
     if (update) endSecretUpdate(p);
     if (p === '#secret') showSecretForm(false);
-    // The agent panel's form can add at any reach, including all-agents — so
-    // it repaints by which FORM was used, not by the scope written.
-    if (p === '#agent-secret') await renderAgentSecrets($('#agent-secrets-section')!.dataset.agentId);
-    else if (scope) await renderAgentSecrets(typeof scope === 'object' ? scope.agentGroupId : scope);
-    if (!scope) await loadToolSecretList(null, '#secrets-list');
   } catch (err) {
     showToast((err as any)?.body?.error || (update ? 'Could not update secret' : 'Could not add secret'), {
       kind: 'error',
     });
+    // 409: the host already has a secret at this scope. Repaint so its row
+    // (and its Update) shows; any other failure leaves the list as it is.
+    if ((err as any)?.status !== 409) return;
   } finally {
     btn!.disabled = false;
   }
+  // Repainted outside the write's try: the write succeeded, so a repaint
+  // failure must not read as "Could not add secret". The agent panel's form
+  // can add at any reach, including all-agents — so it repaints by which FORM
+  // was used, not by the scope written.
+  if (p === '#agent-secret') await renderAgentSecrets($('#agent-secrets-section')!.dataset.agentId);
+  else if (scope) await renderAgentSecrets(typeof scope === 'object' ? scope.agentGroupId : scope);
+  if (!scope) await loadToolSecretList(null, '#secrets-list');
 }
 
 export async function removeToolSecret(
