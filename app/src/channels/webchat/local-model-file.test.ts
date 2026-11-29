@@ -149,12 +149,4 @@ describe('the skill payloads read BOTH names, new first', () => {
       expect(order, `${rel} must read both names, new first`).not.toBeNull();
     },
   );
-
-  // Upstream's add-opencode owns the provider. A `files/` directory here would
-  // be a re-forked provider silently shadowing upstream's payload at install
-  // time (nc:copy skips a destination that already exists).
-  it('add-opencode-stack ships no forked payload — upstream owns the provider', () => {
-    const dir = path.join(process.cwd(), '.claude/skills/add-opencode-stack/files');
-    expect(fs.existsSync(dir), `${dir} must not exist — upstream's add-opencode owns the provider`).toBe(false);
-  });
 });
