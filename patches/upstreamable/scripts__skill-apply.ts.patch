@@ -1,28 +1,21 @@
 diff --git a/scripts/skill-apply.ts b/scripts/skill-apply.ts
-index 12a37032..10c7e727 100644
+index 5850478..9b0b4c3 100644
 --- a/scripts/skill-apply.ts
 +++ b/scripts/skill-apply.ts
-@@ -23,8 +23,18 @@
- // Usage: pnpm exec tsx scripts/skill-apply.ts <skillDir>     # plan (no writes)
- 
- import { execSync } from 'node:child_process';
--import { readFileSync, existsSync, writeFileSync, appendFileSync, copyFileSync, mkdirSync, rmSync } from 'node:fs';
-+import {
-+  readFileSync,
-+  existsSync,
-+  writeFileSync,
-+  appendFileSync,
-+  copyFileSync,
-+  mkdirSync,
+@@ -30,10 +30,12 @@ import {
+   appendFileSync,
+   copyFileSync,
+   mkdirSync,
 +  mkdtempSync,
-+  rmSync,
-+} from 'node:fs';
+   rmSync,
+   realpathSync,
+ } from 'node:fs';
  import { join, dirname } from 'node:path';
 +import { tmpdir } from 'node:os';
+ import { pathToFileURL } from 'node:url';
  import { gitFetchBranchCommand } from './git-fetch-branch.js';
  import { gitShowToFileCommand } from './git-show-to-file.js';
- import { parseDirectives, promptVar, type Directive } from './skill-directives.js';
-@@ -683,14 +693,58 @@ async function applyOne(
+@@ -702,14 +704,58 @@ async function applyOne(
        if (lines.length === 0) break;
        if (d.attrs['from-branch']) {
          const b = String(d.attrs['from-branch']);
@@ -89,7 +82,7 @@ index 12a37032..10c7e727 100644
          }
        } else {
          for (const l of lines) {
-@@ -902,7 +956,23 @@ export async function applySkill(skillDir: string, root: string, opts: ApplyOpti
+@@ -922,7 +968,23 @@ export async function applySkill(skillDir: string, root: string, opts: ApplyOpti
      res.agentTasks.push({ kind: d.kind, line: d.line, reason, prose: proseFor(md, d.line) });
    };
  
@@ -113,7 +106,7 @@ index 12a37032..10c7e727 100644
      // Tracks an in-flight step so the catch can always close a matching
      // step-end (start/end stay balanced even when applyOne throws — a consumer's
      // spinner is never orphaned). Set only after step-start fires.
-@@ -1069,7 +1139,12 @@ export async function applySkill(skillDir: string, root: string, opts: ApplyOpti
+@@ -1089,7 +1151,12 @@ export async function applySkill(skillDir: string, root: string, opts: ApplyOpti
        if (e instanceof StepFailure && e.reported) bounce(d, msg);
        else if (/unresolved \{\{/.test(msg))
          res.deferred.push(msg); // blocked on a prompt input

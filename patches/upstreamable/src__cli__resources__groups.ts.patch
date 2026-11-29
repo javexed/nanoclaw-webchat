@@ -1,5 +1,5 @@
 diff --git a/src/cli/resources/groups.ts b/src/cli/resources/groups.ts
-index 9879168d..9aea1ab2 100644
+index ed03f25..5b20a71 100644
 --- a/src/cli/resources/groups.ts
 +++ b/src/cli/resources/groups.ts
 @@ -11,6 +11,7 @@ import {
@@ -15,10 +15,10 @@ index 9879168d..9aea1ab2 100644
  import { assertValidGroupFolder, groupFolderExistsOnDisk } from '../../group-folder.js';
  import { initGroupFilesystem } from '../../group-init.js';
 +import { recordRestampedInstructions } from '../../modules/instruction-guard/store.js';
+ import { reservedMountClass } from '../../modules/mount-security/index.js';
  import { getProviderHostContract } from '../../provider-contracts/registry.js';
  import { resolveProviderName } from '../../providers/provider-name.js';
- import { createAgentFromTemplate } from '../../templates/create-agent.js';
-@@ -175,6 +177,7 @@ registerResource({
+@@ -189,6 +191,7 @@ registerResource({
              const targetId = args.id ? String(args.id) : carriers[0]?.id;
              if (targetId) {
                const result = await restampAgentFromTemplate(ref, targetId, { apply: args.yes === true });
@@ -26,7 +26,7 @@ index 9879168d..9aea1ab2 100644
                return result.applied
                  ? result
                  : { ...result, note: `${result.note} Pass --new to stamp a separate agent instead.` };
-@@ -276,6 +279,8 @@ registerResource({
+@@ -290,6 +293,8 @@ registerResource({
              agent_group_members: 0,
              user_roles: 0,
              container_configs: 0,
@@ -35,7 +35,7 @@ index 9879168d..9aea1ab2 100644
            };
  
            if (hasAgentDestinations) {
-@@ -333,6 +338,21 @@ registerResource({
+@@ -347,6 +352,21 @@ registerResource({
              await db.run('DELETE FROM agent_group_members WHERE agent_group_id = ?', id)
            ).changes;
            counts.user_roles = (await db.run('DELETE FROM user_roles WHERE agent_group_id = ?', id)).changes;
@@ -57,7 +57,7 @@ index 9879168d..9aea1ab2 100644
            // migration-014 has ON DELETE CASCADE on container_configs.agent_group_id;
            // the explicit delete here mirrors the other tables and surfaces the count.
            counts.container_configs = (
-@@ -426,11 +446,13 @@ registerResource({
+@@ -443,11 +463,13 @@ registerResource({
      'config update': {
        access: 'approval',
        description:
@@ -74,7 +74,7 @@ index 9879168d..9aea1ab2 100644
          const id = args.id as string;
          if (!id) throw new Error('--id is required');
          const row = await getContainerConfig(id);
-@@ -448,6 +470,7 @@ registerResource({
+@@ -465,6 +487,7 @@ registerResource({
              | 'max_messages_per_prompt'
              | 'cli_scope'
              | 'timezone'
@@ -82,7 +82,7 @@ index 9879168d..9aea1ab2 100644
            >
          > = {};
          if (args.provider !== undefined) updates.provider = args.provider as string;
-@@ -475,15 +498,31 @@ registerResource({
+@@ -492,15 +515,31 @@ registerResource({
            updates.cli_scope = scope;
          }
  
@@ -115,7 +115,7 @@ index 9879168d..9aea1ab2 100644
          return presentConfig(updated);
        },
      },
-@@ -492,7 +531,7 @@ registerResource({
+@@ -509,7 +548,7 @@ registerResource({
        description:
          'Add an MCP server to a group. Requires `ncl groups restart` to take effect. ' +
          'Use --id <group-id> --name <server-name> with either --command <cmd> [--args <json-array>] [--env <json-object>] ' +
@@ -124,7 +124,7 @@ index 9879168d..9aea1ab2 100644
        handler: async (args) => {
          const id = args.id as string;
          if (!id) throw new Error('--id is required');
-@@ -513,6 +552,7 @@ registerResource({
+@@ -530,6 +569,7 @@ registerResource({
          }
          servers[name] = parseMcpServerConfig({
            command: args.command,

@@ -1,5 +1,5 @@
 diff --git a/src/reconcile-session.ts b/src/reconcile-session.ts
-index 41b6d2ff..3f87f149 100644
+index 75ee6d2..611a3d4 100644
 --- a/src/reconcile-session.ts
 +++ b/src/reconcile-session.ts
 @@ -37,10 +37,14 @@ import { getAgentGroup } from './db/agent-groups.js';
@@ -68,31 +68,8 @@ index 41b6d2ff..3f87f149 100644
      if (Number.isNaN(claimedAt) || claimedAt >= incarnationStartMs) return claim;
      return { ...claim, statusChanged: new Date(incarnationStartMs).toISOString() };
    });
-@@ -282,13 +294,28 @@ async function enforceRunningContainerSla(
-   if (decision.action === 'ok') return;
- 
-   if (decision.action === 'kill-ceiling') {
--    log.warn('Killing container past absolute ceiling', {
--      sessionId: session.id,
--      heartbeatAgeMs: decision.heartbeatAgeMs,
--      ceilingMs: decision.ceilingMs,
--    });
-+    // The heartbeat only ticks while a turn produces output, so every idle
-+    // container reaches the ceiling; reaping one with nothing in flight is
-+    // routine. Only a kill with processing claims open is a stuck turn.
-+    if (gatedClaims.length > 0) {
-+      log.warn('Killing container past absolute ceiling', {
-+        sessionId: session.id,
-+        heartbeatAgeMs: decision.heartbeatAgeMs,
-+        ceilingMs: decision.ceilingMs,
-+      });
-+    } else {
-+      log.info('Reaping idle container past absolute ceiling', {
-+        sessionId: session.id,
-+        heartbeatAgeMs: decision.heartbeatAgeMs,
-+        ceilingMs: decision.ceilingMs,
-+      });
-+    }
+@@ -291,6 +303,10 @@ async function enforceRunningContainerSla(
+     }
      killContainer(session.id, 'absolute-ceiling');
      resetStuckProcessingRows(inDb, outDb, session, 'absolute-ceiling');
 +    selfHealBloatedContinuation(session, {
@@ -102,7 +79,7 @@ index 41b6d2ff..3f87f149 100644
      return;
    }
  
-@@ -361,3 +388,105 @@ function resetStuckProcessingRows(
+@@ -363,3 +379,105 @@ function resetStuckProcessingRows(
      log.warn('Failed to clear orphan processing claims', { sessionId: session.id, err });
    }
  }

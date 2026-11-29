@@ -24,7 +24,6 @@ import {
   revokeRole as permsRevokeRole,
 } from '../../../modules/permissions/db/user-roles.js';
 import {
-  deleteUser as permsDeleteUser,
   getAllUsers as permsGetAllUsers,
   getUser as permsGetUser,
   upsertUser as permsUpsertUser,
@@ -533,7 +532,7 @@ export async function deleteUserHandler(
   // Clean up user_dms cache rows before deleting — user_dms.user_id has a
   // FK reference to users(id) that would otherwise block the delete.
   await getDb().run('DELETE FROM user_dms WHERE user_id = ?', targetUserId);
-  await permsDeleteUser(targetUserId);
+  await getDb().run('DELETE FROM users WHERE id = ?', targetUserId);
   log.info('Webchat: deleted user', { targetUserId, by: callerUserId });
   return json(res, 200, { ok: true });
 }
