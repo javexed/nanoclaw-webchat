@@ -1,5 +1,5 @@
 diff --git a/.claude/skills/add-onecli/scripts/setup.ts b/.claude/skills/add-onecli/scripts/setup.ts
-index 4acfdfb..a3a7f17 100644
+index 4acfdfb1..129ef96d 100644
 --- a/.claude/skills/add-onecli/scripts/setup.ts
 +++ b/.claude/skills/add-onecli/scripts/setup.ts
 @@ -213,19 +213,174 @@ export function withLinuxHostGateway(compose: string, platform = process.platfor
@@ -161,7 +161,7 @@ index 4acfdfb..a3a7f17 100644
 +    log.warn('onecli config set api-host failed', { err });
 +  }
 +  writeEnvOnecliUrl(apiUrl);
-+  const healthy = await pollHealth(apiUrl, 30000);
++  const healthy = await pollHealth(apiUrl, Date.now() + 30000);
 +  const apiPort = Number(new URL(current).port || 10254);
 +  const apiOnBridge = bindHost !== LOOPBACK && (await tcpOpen(bindHost, apiPort));
 +  const pgOnBridge = bindHost !== LOOPBACK && (await tcpOpen(bindHost, 5432));
