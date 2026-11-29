@@ -1,5 +1,5 @@
 diff --git a/scripts/skill-apply.test.ts b/scripts/skill-apply.test.ts
-index 791e4efa..3e25cafc 100644
+index 791e4efa..3a58b5dc 100644
 --- a/scripts/skill-apply.test.ts
 +++ b/scripts/skill-apply.test.ts
 @@ -1,4 +1,4 @@
@@ -8,13 +8,7 @@ index 791e4efa..3e25cafc 100644
  import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
  import { tmpdir } from 'node:os';
  import { join } from 'node:path';
-@@ -10,11 +10,32 @@ import {
-   firstFailureHint,
-   referenceProse,
-   stepLabel,
-+  substituteForLog,
-   type ApplyEvent,
-   type InputMeta,
+@@ -15,6 +15,26 @@ import {
  } from './skill-apply.js';
  import { parseDirectives, validate } from './skill-directives.js';
  
@@ -41,7 +35,7 @@ index 791e4efa..3e25cafc 100644
  // A synthetic skill exercising the fs handlers for real (no network), plus one
  // directive the engine can't handle — to prove it bounces to an agent, not abort.
  const SKILL = `# demo skill
-@@ -57,8 +78,12 @@ const recordingExec = () => {
+@@ -57,8 +77,12 @@ const recordingExec = () => {
  };
  
  beforeEach(() => {
@@ -56,7 +50,7 @@ index 791e4efa..3e25cafc 100644
    mkdirSync(join(skillDir, 'resources'), { recursive: true });
    writeFileSync(join(skillDir, 'SKILL.md'), SKILL);
    writeFileSync(join(skillDir, 'resources/sample.ts'), 'export const sample = true;\n');
-@@ -251,11 +276,12 @@ container/skills/demo-formatting/SKILL.md
+@@ -251,11 +275,12 @@ container/skills/demo-formatting/SKILL.md
  
  describe('from-branch copy apply path', () => {
    it('creates the missing dest parent dir before the git-show redirect', async () => {
@@ -71,7 +65,7 @@ index 791e4efa..3e25cafc 100644
      // container/skills/demo-formatting/ deliberately absent from root
  
      const { cmds, exec } = recordingExec();
-@@ -273,6 +299,71 @@ describe('from-branch copy apply path', () => {
+@@ -273,6 +298,71 @@ describe('from-branch copy apply path', () => {
      rmSync(fskill, { recursive: true, force: true });
      rmSync(froot, { recursive: true, force: true });
    });
@@ -143,7 +137,7 @@ index 791e4efa..3e25cafc 100644
  });
  
  // json-merge: push a body object into an array-of-objects JSON file, keyed.
-@@ -288,8 +379,8 @@ describe('json-merge directive', () => {
+@@ -288,8 +378,8 @@ describe('json-merge directive', () => {
    let jroot: string;
    let jskill: string;
    beforeEach(() => {
@@ -154,7 +148,7 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(jskill, 'SKILL.md'), JSON_MERGE_SKILL);
      mkdirSync(join(jroot, 'container'), { recursive: true });
      writeFileSync(join(jroot, 'container/cli-tools.json'), '[\n  { "name": "vercel", "version": "52.2.1" }\n]\n');
-@@ -382,8 +473,8 @@ describe('append at:<marker>', () => {
+@@ -382,8 +472,8 @@ describe('append at:<marker>', () => {
    let aroot: string;
    let askill: string;
    beforeEach(() => {
@@ -165,7 +159,7 @@ index 791e4efa..3e25cafc 100644
      mkdirSync(join(aroot, 'setup'), { recursive: true });
      writeFileSync(join(aroot, 'setup/index.ts'), MARKER_FILE);
    });
-@@ -448,8 +539,8 @@ describe('nc:run variable substitution', () => {
+@@ -448,8 +538,8 @@ describe('nc:run variable substitution', () => {
    let rroot: string;
    let rskill: string;
    beforeEach(() => {
@@ -176,7 +170,7 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(rskill, 'SKILL.md'), RUN_WIRE_SKILL);
      writeFileSync(join(rroot, 'package.json'), '{"name":"scratch"}');
    });
-@@ -510,8 +601,8 @@ describe('nc:run capture', () => {
+@@ -510,8 +600,8 @@ describe('nc:run capture', () => {
    let croot: string;
    let cskill: string;
    beforeEach(() => {
@@ -187,7 +181,7 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(cskill, 'SKILL.md'), CAPTURE_SKILL);
      writeFileSync(join(croot, 'package.json'), '{"name":"scratch"}');
    });
-@@ -571,8 +662,8 @@ describe('nc:run multi-field JSON capture + validate', () => {
+@@ -571,8 +661,8 @@ describe('nc:run multi-field JSON capture + validate', () => {
    let mroot: string;
    let mskill: string;
    beforeEach(() => {
@@ -198,7 +192,7 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(mroot, 'package.json'), '{"name":"scratch"}');
      writeFileSync(join(mroot, '.env'), '');
    });
-@@ -643,8 +734,8 @@ describe('nc:operator', () => {
+@@ -643,8 +733,8 @@ describe('nc:operator', () => {
    let oroot: string;
    let oskill: string;
    beforeEach(() => {
@@ -209,7 +203,7 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(oroot, 'package.json'), '{"name":"scratch"}');
    });
  
-@@ -697,8 +788,8 @@ describe('programmatic apply via inputs', () => {
+@@ -697,8 +787,8 @@ describe('programmatic apply via inputs', () => {
    let proot: string;
    let pskill: string;
    beforeEach(() => {
@@ -220,7 +214,7 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(proot, 'package.json'), '{"name":"scratch"}');
      writeFileSync(join(proot, '.env'), '');
    });
-@@ -810,8 +901,8 @@ IMESSAGE_LOCAL=true
+@@ -810,8 +900,8 @@ IMESSAGE_LOCAL=true
  `;
  
  function modeScratch(): { sdir: string; rdir: string } {
@@ -231,7 +225,7 @@ index 791e4efa..3e25cafc 100644
    writeFileSync(join(sdir, 'SKILL.md'), MODE_SKILL);
    writeFileSync(join(rdir, '.env'), '');
    writeFileSync(join(rdir, 'package.json'), '{"name":"scratch"}');
-@@ -869,8 +960,8 @@ DEMO_PLATFORM={{platform_id}}
+@@ -869,8 +959,8 @@ DEMO_PLATFORM={{platform_id}}
  `;
  
  function stepScratch(): { sdir: string; rdir: string } {
@@ -242,7 +236,7 @@ index 791e4efa..3e25cafc 100644
    writeFileSync(join(sdir, 'SKILL.md'), STEP_SKILL);
    writeFileSync(join(rdir, '.env'), '');
    writeFileSync(join(rdir, 'package.json'), '{"name":"scratch"}');
-@@ -1010,8 +1101,8 @@ describe('run-health gate (a bounce blocks later side effects)', () => {
+@@ -1010,8 +1100,8 @@ describe('run-health gate (a bounce blocks later side effects)', () => {
    let groot: string;
    let gskill: string;
    beforeEach(() => {
@@ -253,7 +247,7 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(groot, 'package.json'), '{"name":"scratch"}');
      writeFileSync(join(groot, '.env'), '');
    });
-@@ -1194,8 +1285,8 @@ describe('nc:run effect:check (precondition gate)', () => {
+@@ -1194,8 +1284,8 @@ describe('nc:run effect:check (precondition gate)', () => {
    let chkSkill: string;
    let chkRoot: string;
    beforeEach(() => {
@@ -264,7 +258,7 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(chkRoot, 'package.json'), '{"name":"scratch"}');
      writeFileSync(join(chkRoot, '.env'), '');
    });
-@@ -1272,8 +1363,8 @@ describe('onEvent (core event seam)', () => {
+@@ -1272,8 +1362,8 @@ describe('onEvent (core event seam)', () => {
    let eroot: string;
    let eskill: string;
    beforeEach(() => {
@@ -275,7 +269,7 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(eroot, '.env'), '');
      writeFileSync(join(eroot, 'package.json'), '{"name":"scratch"}');
    });
-@@ -1456,8 +1547,8 @@ describe('firstFailureHint', () => {
+@@ -1456,8 +1546,8 @@ describe('firstFailureHint', () => {
    let froot: string;
    let fskill: string;
    beforeEach(() => {
@@ -286,7 +280,7 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(froot, 'package.json'), '{"name":"scratch"}');
      writeFileSync(join(froot, '.env'), '');
    });
-@@ -1502,8 +1593,8 @@ describe('nc:prompt normalize at bind + InputMeta declaration', () => {
+@@ -1502,8 +1592,8 @@ describe('nc:prompt normalize at bind + InputMeta declaration', () => {
    let nroot: string;
    let nskill: string;
    beforeEach(() => {
@@ -297,7 +291,7 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(nskill, 'SKILL.md'), NORMALIZE_SKILL);
      writeFileSync(join(nroot, '.env'), '');
      writeFileSync(join(nroot, 'package.json'), '{"name":"scratch"}');
-@@ -1560,8 +1651,8 @@ describe('resolveInput (core input seam)', () => {
+@@ -1560,8 +1650,8 @@ describe('resolveInput (core input seam)', () => {
    let iroot: string;
    let iskill: string;
    beforeEach(() => {
@@ -308,7 +302,7 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(iroot, '.env'), '');
      writeFileSync(join(iroot, 'package.json'), '{"name":"scratch"}');
    });
-@@ -1645,8 +1736,8 @@ describe('validate-at-bind (inputs + resolveInput answers)', () => {
+@@ -1645,8 +1735,8 @@ describe('validate-at-bind (inputs + resolveInput answers)', () => {
    let vroot: string;
    let vskill: string;
    beforeEach(() => {
@@ -319,7 +313,7 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(vskill, 'SKILL.md'), VALIDATE_BIND_SKILL);
      writeFileSync(join(vroot, '.env'), '');
      writeFileSync(join(vroot, 'package.json'), '{"name":"scratch"}');
-@@ -1818,8 +1909,8 @@ describe('referenceProse (reference-floor slice)', () => {
+@@ -1818,8 +1908,8 @@ describe('referenceProse (reference-floor slice)', () => {
    });
  
    it('is carried on ApplyResult.referenceProse through a real apply', async () => {
@@ -330,24 +324,3 @@ index 791e4efa..3e25cafc 100644
      writeFileSync(join(rdir, 'package.json'), '{"name":"scratch"}');
      writeFileSync(join(rdir, '.env'), '');
      writeFileSync(join(sdir, 'SKILL.md'), REFERENCE_SKILL);
-@@ -1829,3 +1920,20 @@ describe('referenceProse (reference-floor slice)', () => {
-     expect(res.referenceProse).not.toContain('## Apply');
-   });
- });
-+
-+describe('substituteForLog — secrets never reach the raw setup log', () => {
-+  const vars = new Map([
-+    ['bot_token', { value: 'xoxb-REAL-SECRET', secret: true }],
-+    ['workspace', { value: 'acme', secret: false }],
-+  ]);
-+
-+  it('masks secret vars but substitutes non-secret ones', () => {
-+    const out = substituteForLog('curl -H "auth: {{bot_token}}" https://{{workspace}}.example', vars);
-+    expect(out).toBe('curl -H "auth: ***" https://acme.example');
-+    expect(out).not.toContain('xoxb-REAL-SECRET');
-+  });
-+
-+  it('keeps unresolved refs as placeholders (does not throw, unlike substitute)', () => {
-+    expect(substituteForLog('run {{not_set}}', vars)).toBe('run {{not_set}}');
-+  });
-+});

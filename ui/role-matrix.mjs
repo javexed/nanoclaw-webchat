@@ -314,7 +314,21 @@ async function runPersona(browser, persona) {
     await page.waitForTimeout(2500);
     await assertOpen('#admin', 'the Admin view');
     // Every section gate is an async fetch, so they were given room to land.
-    for (const id of Object.keys(want)) if (id.startsWith('settings-')) seen[id] = await vis(id);
+    // Sections sit on Admin tabs; open the section's tab the way a person
+    // would. A tab the persona can't see leaves its sections hidden.
+    for (const id of Object.keys(want)) {
+      if (!id.startsWith('settings-')) continue;
+      const tab = await page.evaluate(
+        (i) => document.getElementById(i)?.closest('.admin-group[data-admin-tab]')?.dataset.adminTab ?? null,
+        id,
+      );
+      const tabSel = tab ? `button[data-admin-tab="${tab}"]` : null;
+      if (tabSel && (await page.evaluate((s) => !!document.querySelector(s)?.checkVisibility(), tabSel))) {
+        await click(tabSel);
+        await page.waitForTimeout(150);
+      }
+      seen[id] = await vis(id);
+    }
   } else {
     // The surface itself is unreachable, so every section on it is too. Recorded
     // as hidden rather than skipped: the negative half of the matrix has to keep

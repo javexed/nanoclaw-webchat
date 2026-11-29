@@ -355,7 +355,7 @@ function createAdapter(): ChannelAdapter {
       return undefined;
     },
 
-    async setTyping(platformId, _threadId, agentName): Promise<void> {
+    async setTyping(platformId, _threadId, _status, _statusKind, agentName): Promise<void> {
       if (!server) return;
       server.broadcast(platformId, {
         type: 'typing',

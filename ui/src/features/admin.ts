@@ -33,6 +33,35 @@ export function syncAdminGroups(): void {
     const blocks = group.querySelectorAll('.settings-credentials, .settings-feature');
     group.hidden = blocks.length > 0 && [...blocks].every((b) => b.hasAttribute('hidden'));
   }
+  // Same rule one level up: a tab whose every group hid itself goes too.
+  const tabs = [...document.querySelectorAll<HTMLElement>('#admin .admin-tabs [data-admin-tab]')];
+  for (const tab of tabs) tab.hidden = adminGroupsFor(tab.dataset.adminTab).every((g) => g.hidden);
+  const current = tabs.find((t) => t.classList.contains('active'));
+  if (!current || current.hidden) setAdminTab(tabs.find((t) => !t.hidden)?.dataset.adminTab);
+}
+
+function adminGroupsFor(tab?: string): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>(`#admin .admin-group[data-admin-tab="${tab}"]`)];
+}
+
+/** Show one tab's groups. Uses a class, not `hidden`: `hidden` on a group
+ *  belongs to syncAdminGroups (permission), and the two must not overwrite each other. */
+export function setAdminTab(name?: string): void {
+  for (const tab of document.querySelectorAll<HTMLElement>('#admin .admin-tabs [data-admin-tab]')) {
+    const on = tab.dataset.adminTab === name;
+    tab.classList.toggle('active', on);
+    tab.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+  for (const group of document.querySelectorAll<HTMLElement>('#admin .admin-group')) {
+    group.classList.toggle('tab-off', group.dataset.adminTab !== name);
+  }
+}
+
+export function wireAdminTabs(): void {
+  for (const tab of document.querySelectorAll<HTMLElement>('#admin .admin-tabs [data-admin-tab]')) {
+    tab.addEventListener('click', () => setAdminTab(tab.dataset.adminTab));
+  }
+  setAdminTab('access');
 }
 
 // The menu entry is revealed in core/ws.ts on the /api/users success that

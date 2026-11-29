@@ -74,6 +74,8 @@ function copilotSessionConfig(options: ProviderOptions, input: QueryInput): Sess
 }
 
 export class CopilotProvider implements AgentProvider {
+  /** NanoClaw's MCP servers reach the Copilot session via copilotMcpServers(). */
+  readonly supportsMcpTools = true;
   private memoryHook?: MemorySessionHookRegistration;
 
   constructor(

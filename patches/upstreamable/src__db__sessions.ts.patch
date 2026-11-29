@@ -1,8 +1,8 @@
 diff --git a/src/db/sessions.ts b/src/db/sessions.ts
-index af4551e8..e4ebfd4d 100644
+index 4f665daa..f372e76b 100644
 --- a/src/db/sessions.ts
 +++ b/src/db/sessions.ts
-@@ -278,6 +278,23 @@ export async function getPendingApproval(approvalId: string): Promise<PendingApp
+@@ -279,6 +279,16 @@ export async function getPendingApproval(approvalId: string): Promise<PendingApp
    return getDb().get<PendingApproval>('SELECT * FROM pending_approvals WHERE approval_id = ?', approvalId);
  }
  
@@ -16,17 +16,10 @@ index af4551e8..e4ebfd4d 100644
 +  );
 +}
 +
-+export async function updatePendingApprovalStatus(
-+  approvalId: string,
-+  status: PendingApproval['status'],
-+): Promise<void> {
-+  await getDb().run('UPDATE pending_approvals SET status = ? WHERE approval_id = ?', status, approvalId);
-+}
-+
  /** Atomically claim one approval state transition. */
  export async function transitionPendingApprovalStatus(
    approvalId: string,
-@@ -321,6 +338,13 @@ export async function deletePendingApproval(approvalId: string): Promise<void> {
+@@ -322,6 +332,13 @@ export async function deletePendingApproval(approvalId: string): Promise<void> {
    await getDb().run('DELETE FROM pending_approvals WHERE approval_id = ?', approvalId);
  }
  

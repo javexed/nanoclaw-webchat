@@ -11,17 +11,13 @@ import { createApp } from 'vue';
 import Transcript from './Transcript.vue';
 import CodeToolbar from './CodeToolbar.vue';
 import { $ } from '../core/dom.js';
+import { isTextEntry } from '../core/resume-focus.js';
 import { CODE_CLAMP_LINES, lineCount } from '../core/long-text.js';
 import { mountIsland } from '../core/island.js';
 import { state } from '../core/state.js';
 import { showToast } from '../core/toast.js';
 import { apiJson } from '../core/api.js';
-import {
-  messages,
-  nextKey,
-  thinkingTurns,
-  turnFor,
-} from './transcript-state.js';
+import { messages, nextKey, thinkingTurns, turnFor } from './transcript-state.js';
 import type { MsgRow } from './transcript-state.js';
 import { traceHasContent, traceViewFromTurn, type TraceView } from './turn-trace-view.js';
 
@@ -444,8 +440,12 @@ export async function jumpToMessage(messageId?: any) {
 export function scrollToBottom(instant?: any) {
   const el = $('#messages')!;
   el.scrollTo({ top: el.scrollHeight, behavior: instant ? 'instant' : 'smooth' });
-  // Also scroll window for mobile where body scrolls instead of #messages
-  window.scrollTo({ top: document.body.scrollHeight, behavior: instant ? 'instant' : 'smooth' });
+  // The page itself never scrolls (#app is one screen; #messages is the scroller).
+  // Only with a field focused does it move, iOS lifting the composer above the
+  // keyboard, and following the bottom keeps the composer in view then. Scrolled
+  // otherwise, iOS draws it unmoved but places taps that far down, so none land.
+  if (isTextEntry(document.activeElement as HTMLElement | null))
+    window.scrollTo({ top: document.body.scrollHeight, behavior: instant ? 'instant' : 'smooth' });
 }
 
 export function isNearBottom() {
@@ -470,15 +470,29 @@ export function scheduleFollowScroll() {
   });
 }
 
-export function updateScrollButton() {
-  if (isNearBottom()) {
-    $('#scroll-bottom')!.hidden = true;
-    state.missedMsgCount = 0;
-    $('#unread-badge')!.textContent = '';
-  } else {
-    $('#scroll-bottom')!.hidden = false;
-    $('#unread-badge')!.textContent = state.missedMsgCount > 0 ? String(state.missedMsgCount) : '';
-  }
+/**
+ * Keep a streaming bubble in view: at most one instant scroll per frame,
+ * however many events arrive. Smooth scrolls restarted on every event kept an
+ * animation (and the scroll handler) running the whole time an agent worked.
+ */
+let pendingInstantFollow = false;
+export function followToBottom() {
+  if (pendingInstantFollow) return;
+  pendingInstantFollow = true;
+  requestAnimationFrame(() => {
+    pendingInstantFollow = false;
+    scrollToBottom(true);
+  });
+}
+
+/** Writes only what changed: a write between layout reads forces another layout. */
+export function updateScrollButton(near = isNearBottom()) {
+  if (near) state.missedMsgCount = 0;
+  const btn = $('#scroll-bottom')!;
+  const badge = $('#unread-badge')!;
+  const text = !near && state.missedMsgCount > 0 ? String(state.missedMsgCount) : '';
+  if (btn.hidden !== near) btn.hidden = near;
+  if (badge.textContent !== text) badge.textContent = text;
 }
 
 export function incrementMissedMessages() {
@@ -635,18 +649,21 @@ const markUserScroll = () => {
   lastUserScrollAt = Date.now();
 };
 function handleScroll() {
-  updateScrollButton();
+  // Every layout read first, then writes: reads after a write force a layout per scroll frame.
   // Near the top → pull in older history. #messages scrolls on desktop, the
   // window scrolls on mobile; check whichever actually overflows so we don't
   // false-trigger on the axis that never moves.
   const el = $('#messages');
   if (!el) return;
+  const near = isNearBottom();
   const elScrolls = el.scrollHeight - el.clientHeight > 4;
   const winScrolls = document.documentElement.scrollHeight - window.innerHeight > 4;
-  if ((elScrolls && el.scrollTop < 80) || (winScrolls && window.scrollY < 80)) loadOlderMessages();
+  const nearTop = (elScrolls && el.scrollTop < 80) || (winScrolls && window.scrollY < 80);
+  updateScrollButton(near);
+  if (nearTop) loadOlderMessages();
   const now = Date.now();
   const userDriven = now - lastUserScrollAt < 300 || now < momentumUntil;
-  if (!isNearBottom()) {
+  if (!near) {
     if (userDriven) {
       state.userScrolledAway = true;
       state.forceScrollCount = 0;
@@ -703,8 +720,18 @@ export function wireScrollTracking(): void {
     }
   });
 
-  $('#messages')?.addEventListener('scroll', handleScroll);
-  window.addEventListener('scroll', handleScroll);
+  // One pass per frame: both scrollers fire, and a scroll can fire several times a frame.
+  let scrollQueued = false;
+  const onScroll = () => {
+    if (scrollQueued) return;
+    scrollQueued = true;
+    requestAnimationFrame(() => {
+      scrollQueued = false;
+      handleScroll();
+    });
+  };
+  $('#messages')?.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('scroll', onScroll, { passive: true });
 }
 
 export { setMessages } from './transcript-state.js';

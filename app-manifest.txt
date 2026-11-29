@@ -183,3 +183,4 @@ container/agent-runner/src/learning-loop.test.ts
 container/skills/deploy-keys
 container/agent-runner/src/ssh-proxy.ts
 src/modules/machines
+.claude/skills/add-onecli/scripts/setup.private-ports.test.ts

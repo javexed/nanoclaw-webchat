@@ -25,7 +25,16 @@ const view = computed<View | null>(() => {
   if (props.row.liveTrace) return props.row.liveTrace;
   const lines = props.row.thoughts ?? [];
   return lines.length
-    ? { harness: null, model: null, host: null, durationMs: null, tools: [], notes: [], reasoning: lines, truncated: false }
+    ? {
+        harness: null,
+        model: null,
+        host: null,
+        durationMs: null,
+        tools: [],
+        notes: [],
+        reasoning: lines,
+        truncated: false,
+      }
     : null;
 });
 
@@ -73,14 +82,17 @@ watchEffect(() => {
 
 <template>
   <details v-if="shown" class="thoughts" @toggle="onToggle">
-    <summary
-      ><svg class="icon" aria-hidden="true"><use href="#i-sparkles"></use></svg
-      >{{ ` ${THOUGHTS}${count}` }}<span v-if="preview" class="thoughts-preview">{{ preview }}</span></summary
-    >
+    <summary>
+      <svg class="icon" aria-hidden="true"><use href="#i-sparkles"></use></svg>{{ ` ${THOUGHTS}${count}`
+      }}<span v-if="preview" class="thoughts-preview">{{ preview }}</span>
+    </summary>
     <!-- Focusable: it is the scroll container, so the keyboard can scroll a long trace. -->
     <div class="thoughts-body" tabindex="0" :aria-busy="load?.status === 'loading' ? 'true' : undefined">
-      <div v-if="status" class="thoughts-line"><span v-if="status === LOADING" class="btn-spinner" aria-hidden="true"></span>{{ status }}</div>
-      <TraceView v-if="view && (traceHasContent(view) || empty)" :view="view" />
+      <div v-if="status" class="thoughts-line">
+        <span v-if="status === LOADING" class="btn-spinner" aria-hidden="true"></span>{{ status }}
+      </div>
+      <!-- Built only while open: closed, every reply would keep its whole trace in the page. -->
+      <TraceView v-if="isOpen && view && (traceHasContent(view) || empty)" :view="view" />
       <div v-if="empty" class="thoughts-line">{{ NO_ACTIVITY }}</div>
     </div>
   </details>

@@ -15,8 +15,7 @@
 # Regenerate a patch after editing a composed tree:
 #   scripts/regen-patches.sh <composed-tree> <file> ...
 
-
-## UPSTREAMABLE — candidate upstream PRs (77)
+## UPSTREAMABLE — candidate upstream PRs (55)
 
 .claude/skills/add-onecli/scripts/setup.ts
     keep OneCLI's management API and Postgres off the docker bridge on Linux.
@@ -34,8 +33,6 @@
     port change. DELETE when upstream ships an
     equivalent, or OneCLI's compose file binds the API and database privately
     itself.
-.claude/skills/add-onecli/scripts/setup.private-ports.test.ts
-    tests for the above (the compose rewrite, idempotence, loopback URL).
 setup/verify.ts
     exports CHANNEL_ENV_KEYS so a test can neutralise exactly the credential
     env vars that mark a channel configured: an ambient GITHUB_TOKEN (every
@@ -45,10 +42,11 @@ setup/verify.ts
 setup/verify-slack.test.ts
     the other half: stubs those keys empty in beforeEach and calls
     vi.unstubAllEnvs() in afterEach, so the suite stops inheriting ambient env.
-CLAUDE.md
-    operator docs for the above
 container/Dockerfile
-    rtk (bash-output compression) baked in, arch-aware
+    rtk (bash-output compression) baked in, arch-aware. Also carries product
+    lines: openssh-client and the deploy-keys `Include` for agent git access, and
+    the `nanoclaw:image-layers` marker region skill-conformance.test.ts checks.
+    The marker region alone is an upstream candidate.
 container/agent-runner/package.json
     pin @anthropic-ai/claude-agent-sdk exactly instead of ^. The bun tree has
     no minimumReleaseAge policy, so a caret held only by bun.lock lets one
@@ -60,30 +58,6 @@ src/channels/chat-sdk-bridge.ts
     trips Node's bundled-undici parser-timer crash on slower suites
 src/delivery.ts
     a busy SQLite lock on a session mailbox read skips that session for one poll (warned once a minute) instead of logging an error; see app/src/mailbox-busy.ts
-src/providers/provider-container-registry.ts
-    lacksMcpTools capability. NEGATIVE polarity on purpose: this registry is
-    sparse (a provider with no host-side container needs never registers, and
-    `claude` is exactly that), so absence must keep today's behaviour.
-src/project-doc-compose.ts
-    do not compose MCP tool documentation into the project doc of a group whose
-    provider has no MCP client. Covers both the built-in module fragments and
-    user-added external MCP servers; `cli` and `scheduling` survive the cut
-    because they teach `ncl`, which rides the session DB rather than MCP.
-    Also an optional ProjectDocObserver: told what each source contributed or
-    why it was left out, and handed the final document instead of it being
-    written (a dry run). `ncl groups context` reads the composition through it
-    rather than re-deriving the rules. Insertions only; no observer, no change.
-src/project-doc-compose.test.ts
-    coverage for the above, including the polarity (an unregistered or
-    undeclared provider is unaffected)
-container/agent-runner/src/destinations.ts
-    do not describe the MCP messaging tools to a provider that has none (pi, and
-    any harness with its own fixed toolset); a model promised `send_message` it
-    cannot call loops trying to keep the promise. Gated on
-    AgentProvider.supportsMcpTools, so upstreaming this wants the types.ts hunk
-    of the same name alongside it.
-container/agent-runner/src/destinations.test.ts
-    coverage for the above, both chat and task mode
 container/agent-runner/src/formatter.test.ts
     tests for redaction
 container/agent-runner/src/formatter.ts
@@ -102,26 +76,24 @@ container/agent-runner/src/mcp-tools/server.ts
     shape guard for malformed tool definitions
 container/agent-runner/src/providers/mock.ts
     richer mock descriptor for provider tests; declares supportsMcpTools
-container/agent-runner/src/upload-trace.test.ts
-    abort signal so the test loop is stoppable
-pnpm-workspace.yaml
-    dependency policy tweaks
 scripts/add-resend-steps.test.ts
     give the throwaway root a .git, so the gitless-deploy fallback in
     skill-apply.ts does not replace the stubbed git (rides with that patch)
 scripts/skill-apply.test.ts
-    tests for masking + gitless fallback; scratch dirs removed in afterAll
+    tests for the gitless fallback and the payload-failed guard; scratch dirs
+    removed in afterAll
 scripts/skill-apply.ts
-    secret masking in logged commands + gitless (tarball) deploy fallback
+    gitless (tarball) deploy fallback for from-branch copies, and a failed copy
+    disables the append/json-merge wiring that depends on it. (Secret masking
+    in logged commands is upstream's: ExecContext.redact.)
 src/guard/guard.ts
     guard decisions emitted to the audit log (pairs with the overlay's
     src/audit.ts — an upstream PR carries both)
 vitest.config.ts
     setupFiles: audit-log redirection for tests (pairs with vitest.setup.ts)
 setup/auto.ts
-    headless setup (NANOCLAW_HEADLESS=1: cloud-init/CI) instead of aborting on stdin EOF
-setup/index.ts
-    provider-install step registration
+    headless setup (NANOCLAW_HEADLESS=1: cloud-init/CI) instead of aborting on
+    stdin EOF; app/deploy/webchat-deploy.sh sets it
 setup/providers/install.ts
     resolve the remote that actually carries the provider branch being copied,
     not whichever remote carries `channels`; falls back to the channels resolver
@@ -135,22 +107,17 @@ setup/service.test.ts
     tests for the PATH fix
 setup/service.ts
     (1) /snap/bin on the service PATH so snap CLIs (tailscale) resolve.
-    (2) stale docker group on minimal images with no `acl` (e.g. Debian 13 LXC):
-    install it and retry, and if the group is still stale explain the fix
-    before the unit starts rather than crash-looping. (3) report linger from
-    `loginctl show-user` instead of assuming an unprivileged `enable-linger`
-    took (it fails without a polkit agent, so sudo is tried too).
+    (2) report linger from `loginctl show-user` instead of assuming an
+    unprivileged `enable-linger` took (it fails without a polkit agent, so
+    sudo is tried too). The stale-docker-group handling this once carried is
+    upstream now.
 src/drivers/docker-driver.ts
-    the other half of that: when the socket exists but is forbidden, the boot
-    banner names the docker group and the fix (`loginctl terminate-user`),
-    not "ensure Docker is installed and running" — which sends the operator
-    to check the one thing that already works in their shell. Conservative
-    match; anything unrecognised keeps the generic advice.
-    Also: a stop whose `rm --force` loses the race with the daemon's own `--rm`
-    removal ("removal ... already in progress", or `ps -a` still listing the
-    container while it is removed) is a completed teardown, not a failure; a
-    container still listed gets a 3s window to disappear before the probe
-    reports it. Coverage in app/src/drivers/docker-driver.removal.test.ts.
+    when the socket exists but is forbidden, the boot banner names the docker
+    group and the fix (`loginctl terminate-user`), not "ensure Docker is
+    installed and running" — which sends the operator to check the one thing
+    that already works in their shell. Conservative match; anything
+    unrecognised keeps the generic advice. (The rm --force race half is
+    upstream.)
 src/drivers/docker-driver.test.ts
     coverage for the above: permission-denied on an existing socket names the
     group and not the daemon.
@@ -164,25 +131,16 @@ container/agent-runner/src/mailbox/registry.test.ts
     make the unreadable-context test uid-independent: root (CI containers)
     bypasses mode 0o000, so it spies Bun.file for that one path and json()
     rejects with EACCES regardless of uid.
-scripts/update/transaction.e2e.test.ts
-    make the partial-snapshot test uid-independent: root bypasses chmod 0o000,
-    so it spies fs.copyFileSync for that one path to force copyEntry to throw
-    (same technique as remove.test.ts below).
-setup/uninstall/remove.test.ts
-    failure injection via spy — root in CI bypasses chmod bits
-src/backfill-container-configs.ts
-    backfill for the extended config columns
 src/cli/resources/destinations.ts
     destination-change refresh: force active sessions to see the new map (silent-bug path)
 src/cli/resources/groups.test.ts
-    tests for FK-aware deletion; an agent's --model update restarts its session
+    add-mcp-server transports (--url / --type / --headers / --command), and an
+    agent's --model update restarting its session
 src/cli/resources/groups.ts
     FK-aware group deletion for module-installed tables; an agent's approved
     `config update --model` restarts its session, so no second restart card
     Product touchpoint: a template restamp that writes the persona records it
     as the approved baseline (instruction guard).
-src/container-runner.egress-adoption.test.ts
-    upstream's adoption fixtures taught that lockdown detaches the gateway, and the refused-stop removal wait run on virtual time
 src/container-runner.test.ts
     test for the memory-cap default
 src/container-runner.ts
@@ -204,11 +162,8 @@ src/db/agent-groups.ts
 src/db/db-v2.test.ts
     test-row shape for the extended container config
 src/db/sessions.ts
-    non-destructive pending-approval claim + TTL sweep feed
-src/egress-lockdown.test.ts
-    upstream's attach tests inverted: the gateway is kept off the locked network, re-detached on heal
-src/egress-lockdown.ts
-    per-group lockdown (`force`) alongside the install-wide flag; the selected gateway kept OFF the network and its endpoint pointed at central's egress filter on the bridge
+    getExpiredPendingApprovals, the TTL sweep's feed (app expiry.ts), plus a
+    note against reintroducing a delete-before-replay claim
 src/group-init.ts
     rtk bash-output compression hook; upstream memory-reconcile coexistence; settings.json read and replaced by descriptor (a planted symlink or FIFO is refused)
 src/group-skills.test.ts
@@ -226,14 +181,6 @@ src/modules/agent-to-agent/agent-route.ts
     a2a self-loop guard (an error reply routed back to its own session floods the room)
 src/modules/agent-to-agent/message-gate.test.ts
     self-loop guard coverage
-src/modules/agent-to-agent/write-destinations.test.ts
-    tests for the destination projection
-src/modules/agent-to-agent/write-destinations.ts
-    project destinations into running sessions (no restart needed)
-src/modules/approvals/primitive.test.ts
-    tests: an unnamed fan-out leaves approver_user_id null; a policy-named approver is recorded
-src/modules/approvals/primitive.ts
-    approver fan-out: every eligible admin gets the card, first response wins — approver_user_id records only a policy-named approver, so a fan-out is never an exclusive assignment; exports APPROVAL_OPTIONS for the session-less sibling
 src/modules/approvals/response-handler.test.ts
     tests for the double-fire guard
 src/modules/approvals/response-handler.ts
@@ -269,15 +216,50 @@ src/session-manager.ts
     chown session dirs AFTER DB creation (root-host EACCES)
 src/templates/create-agent.test.ts
     test timeout for slow CI runners
-src/templates/local-dir.ts
-    listLocalTemplates() — enumerate a local template library (plugin.json is
-    the discovery marker, manifest read best-effort). Upstream has this logic
-    in setup/templates.ts, which is OUTSIDE the compiled tree, so no shipped
-    consumer can list templates; anything offering a template picker needs it.
+
+## PRODUCT — shrink via seam registries (55)
+
+src/providers/provider-container-registry.ts
+    lacksMcpTools capability. NEGATIVE polarity on purpose: this registry is
+    sparse (a provider with no host-side container needs never registers, and
+    `claude` is exactly that), so absence must keep today's behaviour.
+src/project-doc-compose.ts
+    do not compose MCP tool documentation into the project doc of a group whose
+    provider has no MCP client. Covers both the built-in module fragments and
+    user-added external MCP servers; `cli` and `scheduling` survive the cut
+    because they teach `ncl`, which rides the session DB rather than MCP.
+    Also an optional ProjectDocObserver: told what each source contributed or
+    why it was left out, and handed the final document instead of it being
+    written (a dry run). `ncl groups context` reads the composition through it
+    rather than re-deriving the rules. Insertions only; no observer, no change.
+src/project-doc-compose.test.ts
+    coverage for the above, including the polarity (an unregistered or
+    undeclared provider is unaffected)
+container/agent-runner/src/destinations.ts
+    do not describe the MCP messaging tools to a provider that has none (pi, and
+    any harness with its own fixed toolset); a model promised `send_message` it
+    cannot call loops trying to keep the promise. Gated on
+    AgentProvider.supportsMcpTools, so upstreaming this wants the types.ts hunk
+    of the same name alongside it.
+container/agent-runner/src/destinations.test.ts
+    coverage for the above, both chat and task mode
+setup/index.ts
+    provider-install step registration
+src/backfill-container-configs.ts
+    backfill for the extended config columns
+src/container-runner.egress-adoption.test.ts
+    upstream's adoption fixtures taught that lockdown detaches the gateway
+    (companion to egress-lockdown.ts)
+src/egress-lockdown.test.ts
+    upstream's attach tests inverted: the gateway is kept off the locked network, re-detached on heal
+src/egress-lockdown.ts
+    per-group lockdown (`force`) alongside the install-wide flag; the selected gateway kept OFF the network and its endpoint pointed at central's egress filter on the bridge
+src/modules/approvals/primitive.test.ts
+    tests: an unnamed fan-out leaves approver_user_id null; a policy-named approver is recorded
+src/modules/approvals/primitive.ts
+    approver fan-out: every eligible admin gets the card, first response wins — approver_user_id records only a policy-named approver, so a fan-out is never an exclusive assignment; exports APPROVAL_OPTIONS for the session-less sibling
 src/types.ts
     agent-group lifecycle status type
-
-## PRODUCT — shrink via seam registries (43)
 
 src/mailbox/model.ts
     add the 'interrupt' inbound kind — the webchat stop button writes a control
@@ -306,7 +288,8 @@ container/agent-runner/src/cross-session-echo.test.ts
     made every such agent die at start.
 .claude/skills/add-opencode/payload/container/agent-runner/src/providers/opencode.ts
     the event pump hands each event to opencode-feed.ts, which forwards tool
-    calls and reasoning to the thinking bubble (the provider-message seam).
+    calls and reasoning to the thinking bubble (the provider-message seam); and
+    supportsMcpTools, so the prompt describes send_message and destinations.
 .claude/skills/add-onecli/payload/src/gateway-providers/onecli.ts
     map a derived agent identity (per-member credentials) to its agent group
     before the ownership check and the core approval request
@@ -337,14 +320,15 @@ container/agent-runner/src/poll-loop.ts
 container/agent-runner/src/poll-loop.midturn.test.ts
     deliversMidTurn
 container/agent-runner/src/providers/claude.ts
-    thinking/reasoning stream taps (and a request for thinking summaries, which newer
-    models omit by default), text-delta and message-complete taps for the live reply
-    preview, restricted-review support, rate-limit classification
+    thinking/reasoning stream taps (and a request for thinking summaries, which
+    newer models omit by default), text-delta and message-complete taps for the
+    live reply preview, restricted-review support, supportsMcpTools
 container/agent-runner/src/providers/claude.fast-mode.test.ts
     its exact-settings assertions include the thinking-summaries request
 container/agent-runner/src/providers/types.ts
-    provider capability flags (supportsRestrictedReview, settings scopes,
-    supportsMcpTools)
+    provider capability flags (supportsRestrictedReview, supportsMcpTools —
+    positive polarity on purpose: every provider that passes NanoClaw's MCP
+    servers declares it), lenientPrompt
 docs/SECURITY.md
     egress section points at the per-group filter (docs/webchat/security.md)
 eslint.config.js
@@ -395,16 +379,14 @@ src/cli/dispatch.ts
 src/cli/dispatch.test.ts
     tests for the precheck: refusal before a card, words above the full
     command line, pinned args overriding the agent's own
-src/modules/approvals/index.ts
-    approval-TTL expiry on the sweep seam
-    loads the approval words (words.ts) so they register on the CLI seam
-    re-exports checkApprovalClick for channels that answer their caller
 src/modules/index.ts
-    module barrel registrations
+    module barrel registrations, including approvals' expiry and words
 src/modules/typing/index.test.ts
     tests for the typing attribution
 src/modules/typing/index.ts
-    agentName on the typing indicator (multi-agent rooms)
+    agentName on the typing indicator (multi-agent rooms). It rides its own
+    slot AFTER upstream's status/statusKind, which the delivery adapter binds
+    positionally.
 container/skills/self-customize/SKILL.md
     standing instructions are approval-gated in this fork (instruction guard);
     the skill no longer tells agents the edit applies without approval

@@ -3324,7 +3324,7 @@ var TurnThoughts_default = /* @__PURE__ */ defineComponent({
 				"aria-busy": load.value?.status === "loading" ? "true" : void 0
 			}, [
 				status.value ? (openBlock(), createElementBlock("div", _hoisted_3$63, [status.value === LOADING$5 ? (openBlock(), createElementBlock("span", _hoisted_4$54)) : createCommentVNode("", true), createTextVNode(toDisplayString(status.value), 1)])) : createCommentVNode("", true),
-				view.value && (unref(traceHasContent)(view.value) || empty.value) ? (openBlock(), createBlock(TraceView_default, {
+				isOpen.value && view.value && (unref(traceHasContent)(view.value) || empty.value) ? (openBlock(), createBlock(TraceView_default, {
 					key: 1,
 					view: view.value
 				}, null, 8, ["view"])) : createCommentVNode("", true),
@@ -3701,6 +3701,55 @@ var CodeToolbar_default = /* @__PURE__ */ defineComponent({
 		};
 	}
 });
+// src/core/resume-focus.ts
+/** Input types that take typed text (and so raise the soft keyboard). */
+var TEXT_INPUT_TYPES = /* @__PURE__ */ new Set([
+	"",
+	"text",
+	"search",
+	"email",
+	"url",
+	"tel",
+	"password",
+	"number"
+]);
+/** True for an element that holds a text caret: a textarea, a text input, or contenteditable. */
+function isTextEntry(el) {
+	if (!el) return false;
+	if (el.isContentEditable) return true;
+	const tag = (el.tagName ?? "").toUpperCase();
+	if (tag === "TEXTAREA") return true;
+	return tag === "INPUT" && TEXT_INPUT_TYPES.has((el.type ?? "").toLowerCase());
+}
+/** Blur the focused text field, if there is one. Returns whether it did. */
+function releaseTextFocus(active) {
+	if (!isTextEntry(active)) return false;
+	active.blur?.();
+	return true;
+}
+/** Blur then focus a text field, so iOS raises its keyboard. Must run inside a tap. */
+function refocusTextEntry(el) {
+	if (!isTextEntry(el)) return false;
+	el.blur?.();
+	el.focus?.();
+	return true;
+}
+/** Finger travel, in CSS px, past which a touch is a scroll or drag, not a tap. */
+var TAP_SLOP_PX = 10;
+/**
+* What a tap that ended on a text field should do: re-focus a field that had
+* focus (a keyboard iOS dropped), focus one that did not get it (a click iOS
+* skipped), or nothing for a drag or a field that is already fine.
+*/
+function tapFocusAction(wasFocused, isFocused, movedPx) {
+	if (movedPx > TAP_SLOP_PX) return "none";
+	if (wasFocused) return "refocus";
+	return isFocused ? "none" : "focus";
+}
+/** The page should be put back to the top: it is scrolled and no field holds the keyboard. */
+function isStrayPageScroll(scrollX, scrollY, active) {
+	return (scrollX !== 0 || scrollY !== 0) && !isTextEntry(active);
+}
 // src/features/transcript.ts
 var deps$16 = {};
 /** Wire the composition-root helpers the transcript calls. Call once at startup. */
@@ -4023,7 +4072,7 @@ function scrollToBottom(instant) {
 		top: el.scrollHeight,
 		behavior: instant ? "instant" : "smooth"
 	});
-	window.scrollTo({
+	if (isTextEntry(document.activeElement)) window.scrollTo({
 		top: document.body.scrollHeight,
 		behavior: instant ? "instant" : "smooth"
 	});
@@ -4043,15 +4092,28 @@ function scheduleFollowScroll() {
 		if (!state.userScrolledAway) scrollToBottom();
 	});
 }
-function updateScrollButton() {
-	if (isNearBottom()) {
-		$("#scroll-bottom").hidden = true;
-		state.missedMsgCount = 0;
-		$("#unread-badge").textContent = "";
-	} else {
-		$("#scroll-bottom").hidden = false;
-		$("#unread-badge").textContent = state.missedMsgCount > 0 ? String(state.missedMsgCount) : "";
-	}
+/**
+* Keep a streaming bubble in view: at most one instant scroll per frame,
+* however many events arrive. Smooth scrolls restarted on every event kept an
+* animation (and the scroll handler) running the whole time an agent worked.
+*/
+var pendingInstantFollow = false;
+function followToBottom() {
+	if (pendingInstantFollow) return;
+	pendingInstantFollow = true;
+	requestAnimationFrame(() => {
+		pendingInstantFollow = false;
+		scrollToBottom(true);
+	});
+}
+/** Writes only what changed: a write between layout reads forces another layout. */
+function updateScrollButton(near = isNearBottom()) {
+	if (near) state.missedMsgCount = 0;
+	const btn = $("#scroll-bottom");
+	const badge = $("#unread-badge");
+	const text = !near && state.missedMsgCount > 0 ? String(state.missedMsgCount) : "";
+	if (btn.hidden !== near) btn.hidden = near;
+	if (badge.textContent !== text) badge.textContent = text;
 }
 function incrementMissedMessages() {
 	if (!isNearBottom()) {
@@ -4156,15 +4218,17 @@ var markUserScroll = () => {
 	lastUserScrollAt = Date.now();
 };
 function handleScroll() {
-	updateScrollButton();
 	const el = $("#messages");
 	if (!el) return;
+	const near = isNearBottom();
 	const elScrolls = el.scrollHeight - el.clientHeight > 4;
 	const winScrolls = document.documentElement.scrollHeight - window.innerHeight > 4;
-	if (elScrolls && el.scrollTop < 80 || winScrolls && window.scrollY < 80) loadOlderMessages();
+	const nearTop = elScrolls && el.scrollTop < 80 || winScrolls && window.scrollY < 80;
+	updateScrollButton(near);
+	if (nearTop) loadOlderMessages();
 	const now = Date.now();
 	const userDriven = now - lastUserScrollAt < 300 || now < momentumUntil;
-	if (!isNearBottom()) {
+	if (!near) {
 		if (userDriven) {
 			state.userScrolledAway = true;
 			state.forceScrollCount = 0;
@@ -4190,8 +4254,17 @@ function wireScrollTracking() {
 		if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
 		if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "PageUp" || e.key === "PageDown" || e.key === "Home" || e.key === "End" || e.key === " ") markUserScroll();
 	});
-	$("#messages")?.addEventListener("scroll", handleScroll);
-	window.addEventListener("scroll", handleScroll);
+	let scrollQueued = false;
+	const onScroll = () => {
+		if (scrollQueued) return;
+		scrollQueued = true;
+		requestAnimationFrame(() => {
+			scrollQueued = false;
+			handleScroll();
+		});
+	};
+	$("#messages")?.addEventListener("scroll", onScroll, { passive: true });
+	window.addEventListener("scroll", onScroll, { passive: true });
 }
 function applyA2aClamp(bubble, container) {
 	bubble.classList.add("a2a-clamp", "collapsed");
@@ -4240,7 +4313,7 @@ function ensureTurn(name) {
 		statusLive: false,
 		preview: ""
 	}];
-	if (shouldScroll) scrollToBottom();
+	if (shouldScroll) followToBottom();
 	return turnFor(key);
 }
 /** Click toggles the full reasoning trace. The trace rebuilds from reasoningLog
@@ -4323,7 +4396,7 @@ function pushReasoning(name, text, full) {
 			if (i !== -1) turn.feed.splice(i, 1);
 		}, REASONING_FADE_MS);
 	}, REASONING_FEED_TTL));
-	if (isNearBottom() || isForcedScroll()) scrollToBottom();
+	if (isNearBottom() || isForcedScroll()) followToBottom();
 }
 /**
 * Show (or clear, on empty text) the reply an agent is still writing. Neither
@@ -4339,7 +4412,7 @@ function setReplyPreview(name, text) {
 	}
 	const shouldScroll = isNearBottom() || isForcedScroll();
 	turn.preview = text;
-	if (shouldScroll) scrollToBottom();
+	if (shouldScroll) followToBottom();
 }
 /** Per-line fade timers, keyed by feed-line key — cancellable when the buffer
 *  trims a line early. */
@@ -21988,10 +22061,41 @@ async function renderToolSecrets() {
 	if (!secretsWired) {
 		secretsWired = true;
 		$("#secret-save").addEventListener("click", () => void saveToolSecret());
-		$("#secret-cancel").addEventListener("click", () => endSecretUpdate("#secret"));
+		$("#secret-cancel").addEventListener("click", () => {
+			endSecretUpdate("#secret");
+			showSecretForm(false);
+		});
+		$("#secret-open").addEventListener("click", () => {
+			showSecretForm(true);
+			$("#secret-host")?.focus();
+		});
 		wireSecretKind("#secret");
 	}
 	await loadToolSecretList();
+}
+/**
+* Admin's secret form folds behind its Add button. Closing clears what was
+* typed, so nothing sensitive lingers in a form nobody can see.
+*/
+function showSecretForm(open) {
+	const form = $("#secret-form");
+	const opener = $("#secret-open");
+	if (!form || !opener) return;
+	form.hidden = !open;
+	opener.hidden = open;
+	$("#secret-cancel").hidden = !open;
+	if (open) return;
+	for (const f of [
+		"host",
+		"value",
+		"username",
+		"password",
+		"custom-header",
+		"custom-format"
+	]) {
+		const el = $(`#secret-${f}`);
+		if (el) el.value = "";
+	}
 }
 var toolSecretsApp = null;
 /** The scope the mounted list belongs to — the remove callback reads it. */
@@ -22026,6 +22130,7 @@ var secretUpdates = {};
 * fields filled in), and the value empty: the server never sends it back.
 */
 function startSecretUpdate(p, scope, secret) {
+	if (p === "#secret") showSecretForm(true);
 	secretUpdates[p] = {
 		scope,
 		secret
@@ -22150,6 +22255,7 @@ async function saveToolSecret(scope = null, p = "#secret") {
 		if ($(`${p}-custom-format`)) $(`${p}-custom-format`).value = "";
 		showToast(update ? `Updated ${hostPattern}` : `Added ${hostPattern}`);
 		if (update) endSecretUpdate(p);
+		if (p === "#secret") showSecretForm(false);
 		if (p === "#agent-secret") await renderAgentSecrets($("#agent-secrets-section").dataset.agentId);
 		else if (scope) await renderAgentSecrets(typeof scope === "object" ? scope.agentGroupId : scope);
 		if (!scope) await loadToolSecretList(null, "#secrets-list");
@@ -24209,6 +24315,64 @@ function wireVisibilityRefresh() {
 	});
 }
 /**
+* On a touch device, release a focused text field whenever the app is hidden or
+* shown again. See core/resume-focus.ts: without this, an iOS home-screen app
+* can come back with the composer focused but no keyboard, and no way to type.
+* Desktop is left alone — its browsers restore focus on tab return correctly.
+*/
+function wireResumeFocusRelease() {
+	if (!window.matchMedia?.("(pointer: coarse)").matches) return;
+	const release = () => void releaseTextFocus(document.activeElement);
+	document.addEventListener("visibilitychange", release);
+	window.addEventListener("pagehide", release);
+	window.addEventListener("blur", (e) => {
+		if (e.target === window) release();
+	});
+	const unscroll = () => {
+		if (isStrayPageScroll(window.scrollX, window.scrollY, document.activeElement)) window.scrollTo(0, 0);
+	};
+	const unscrollSoon = () => {
+		requestAnimationFrame(unscroll);
+		setTimeout(unscroll, 350);
+	};
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "visible") unscrollSoon();
+	});
+	window.addEventListener("focus", (e) => {
+		if (e.target === window) unscrollSoon();
+	});
+	window.addEventListener("pageshow", unscrollSoon);
+	document.addEventListener("focusout", unscrollSoon);
+	window.visualViewport?.addEventListener("resize", unscrollSoon);
+	window.addEventListener("scroll", unscroll, { passive: true });
+	let tap = null;
+	document.addEventListener("touchstart", (e) => {
+		const target = e.target;
+		const t = e.touches[0];
+		tap = target && t && e.touches.length === 1 && isTextEntry(target) ? {
+			target,
+			wasFocused: target === document.activeElement,
+			x: t.clientX,
+			y: t.clientY
+		} : null;
+	}, {
+		capture: true,
+		passive: true
+	});
+	document.addEventListener("touchend", (e) => {
+		const t = e.changedTouches[0];
+		const el = tap?.target;
+		const moved = tap && t ? Math.hypot(t.clientX - tap.x, t.clientY - tap.y) : 0;
+		const action = tap && el && e.target === el ? tapFocusAction(tap.wasFocused, el === document.activeElement, moved) : "none";
+		if (action === "refocus") refocusTextEntry(el);
+		else if (action === "focus") el?.focus();
+		tap = null;
+	}, {
+		capture: true,
+		passive: true
+	});
+}
+/**
 * The manage-view tab strip. Static markup, so this binds once at boot.
 */
 function wireManageTabs() {
@@ -25999,6 +26163,27 @@ function syncAdminGroups() {
 		const blocks = group.querySelectorAll(".settings-credentials, .settings-feature");
 		group.hidden = blocks.length > 0 && [...blocks].every((b) => b.hasAttribute("hidden"));
 	}
+	const tabs = [...document.querySelectorAll("#admin .admin-tabs [data-admin-tab]")];
+	for (const tab of tabs) tab.hidden = adminGroupsFor(tab.dataset.adminTab).every((g) => g.hidden);
+	const current = tabs.find((t) => t.classList.contains("active"));
+	if (!current || current.hidden) setAdminTab(tabs.find((t) => !t.hidden)?.dataset.adminTab);
+}
+function adminGroupsFor(tab) {
+	return [...document.querySelectorAll(`#admin .admin-group[data-admin-tab="${tab}"]`)];
+}
+/** Show one tab's groups. Uses a class, not `hidden`: `hidden` on a group
+*  belongs to syncAdminGroups (permission), and the two must not overwrite each other. */
+function setAdminTab(name) {
+	for (const tab of document.querySelectorAll("#admin .admin-tabs [data-admin-tab]")) {
+		const on = tab.dataset.adminTab === name;
+		tab.classList.toggle("active", on);
+		tab.setAttribute("aria-selected", on ? "true" : "false");
+	}
+	for (const group of document.querySelectorAll("#admin .admin-group")) group.classList.toggle("tab-off", group.dataset.adminTab !== name);
+}
+function wireAdminTabs() {
+	for (const tab of document.querySelectorAll("#admin .admin-tabs [data-admin-tab]")) tab.addEventListener("click", () => setAdminTab(tab.dataset.adminTab));
+	setAdminTab("access");
 }
 function openAdmin() {
 	openFullView(() => {
@@ -27989,6 +28174,7 @@ $("#handle-input")?.addEventListener("keydown", (e) => {
 	}
 });
 wireVisibilityRefresh();
+wireResumeFocusRelease();
 setInterval(() => {
 	if (document.visibilityState === "visible") fetchApprovals();
 }, 1e4);
@@ -28055,6 +28241,7 @@ wireListSearch("#room-create-agent-search", createAgentQuery);
 wireListSearch("#agent-skills-search", agentSkillsQuery);
 $("#perms-exit").addEventListener("click", togglePermissions);
 $("#admin-exit").addEventListener("click", toggleAdmin);
+wireAdminTabs();
 $("#signin-exit").addEventListener("click", toggleSigninPage);
 $("#perms-refresh").addEventListener("click", refreshPermissions);
 wirePermsNew();

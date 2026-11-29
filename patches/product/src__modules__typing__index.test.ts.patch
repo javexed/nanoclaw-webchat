@@ -1,8 +1,8 @@
 diff --git a/src/modules/typing/index.test.ts b/src/modules/typing/index.test.ts
-index 9c113073..ec759c2c 100644
+index 9c113073..907e469b 100644
 --- a/src/modules/typing/index.test.ts
 +++ b/src/modules/typing/index.test.ts
-@@ -16,13 +16,19 @@ vi.mock('../../config.js', async () => {
+@@ -16,13 +16,20 @@ vi.mock('../../config.js', async () => {
  
  import { setTypingAdapter, startTypingRefresh, stopTypingRefresh } from './index.js';
  
@@ -12,6 +12,7 @@ index 9c113073..ec759c2c 100644
 +  platformId: string;
 +  threadId: string | null;
 +  instance?: string;
++  status?: string;
 +  agentName?: string;
 +};
  
@@ -20,12 +21,12 @@ index 9c113073..ec759c2c 100644
    setTypingAdapter({
 -    async setTyping(channelType, platformId, threadId, instance) {
 -      calls.push({ channelType, platformId, threadId, instance });
-+    async setTyping(channelType, platformId, threadId, instance, agentName) {
-+      calls.push({ channelType, platformId, threadId, instance, agentName });
++    async setTyping(channelType, platformId, threadId, instance, status, _statusKind, agentName) {
++      calls.push({ channelType, platformId, threadId, instance, status, agentName });
      },
    });
    return calls;
-@@ -40,7 +46,7 @@ afterEach(() => {
+@@ -40,7 +47,7 @@ afterEach(() => {
  describe('startTypingRefresh — instance forwarding', () => {
    it('immediate tick passes the instance to the adapter', async () => {
      const calls = captureAdapter();
@@ -34,7 +35,7 @@ index 9c113073..ec759c2c 100644
      await vi.advanceTimersByTimeAsync(0);
      expect(calls).toHaveLength(1);
      expect(calls[0]).toEqual({
-@@ -48,12 +54,13 @@ describe('startTypingRefresh — instance forwarding', () => {
+@@ -48,12 +55,13 @@ describe('startTypingRefresh — instance forwarding', () => {
        platformId: 'slack:C1',
        threadId: null,
        instance: 'slack-tester',
@@ -49,7 +50,7 @@ index 9c113073..ec759c2c 100644
      await vi.advanceTimersByTimeAsync(0);
      calls.length = 0;
  
-@@ -69,12 +76,12 @@ describe('startTypingRefresh — instance forwarding', () => {
+@@ -69,12 +77,12 @@ describe('startTypingRefresh — instance forwarding', () => {
  
    it('re-trigger on an active session passes (and stores) the new instance', async () => {
      const calls = captureAdapter();
@@ -64,7 +65,7 @@ index 9c113073..ec759c2c 100644
      await vi.advanceTimersByTimeAsync(0);
      expect(calls).toHaveLength(1);
      expect(calls[0].instance).toBe('slack-worker');
-@@ -88,7 +95,7 @@ describe('startTypingRefresh — instance forwarding', () => {
+@@ -88,7 +96,7 @@ describe('startTypingRefresh — instance forwarding', () => {
  
    it('re-trigger with a changed address updates the whole entry — interval ticks stay self-consistent', async () => {
      const calls = captureAdapter();
@@ -73,7 +74,7 @@ index 9c113073..ec759c2c 100644
      await vi.advanceTimersByTimeAsync(0);
      calls.length = 0;
  
-@@ -96,7 +103,7 @@ describe('startTypingRefresh — instance forwarding', () => {
+@@ -96,7 +104,7 @@ describe('startTypingRefresh — instance forwarding', () => {
      // (agent-shared sessions span messaging groups). The stored entry must
      // not tear: keeping the old address with the new instance would hand a
      // telegram platformId to the slack-tester adapter on the next tick.
@@ -82,15 +83,18 @@ index 9c113073..ec759c2c 100644
      await vi.advanceTimersByTimeAsync(0);
      expect(calls).toHaveLength(1);
      expect(calls[0]).toEqual({
-@@ -104,6 +111,7 @@ describe('startTypingRefresh — instance forwarding', () => {
+@@ -104,7 +112,10 @@ describe('startTypingRefresh — instance forwarding', () => {
        platformId: 'tg:99',
        threadId: null,
        instance: 'telegram',
 +      agentName: 'Agent',
      });
++    // The name rides its own slot, never upstream's status slot.
++    expect(calls[0].status).toBeUndefined();
  
      // Interval ticks fire from the stored entry — all four fields must
-@@ -117,6 +125,7 @@ describe('startTypingRefresh — instance forwarding', () => {
+     // have moved together.
+@@ -117,6 +128,7 @@ describe('startTypingRefresh — instance forwarding', () => {
          platformId: 'tg:99',
          threadId: null,
          instance: 'telegram',

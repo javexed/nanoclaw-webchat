@@ -6,7 +6,7 @@ import { $ } from '../core/dom.js';
 import { isAdminView, isForcedScroll, state } from '../core/state.js';
 // The reverse edge (toggleThinkingExpanded) is INJECTED into transcript rather
 // than imported, so the dependency stays one-way and no cycle forms.
-import { isNearBottom, scrollToBottom } from './transcript.js';
+import { followToBottom, isNearBottom } from './transcript.js';
 import { nextKey, thinkingTurns, turnFor } from './transcript-state.js';
 import type { ThinkingTurn } from './transcript-state.js';
 
@@ -45,7 +45,7 @@ function ensureTurn(name?: string): ThinkingTurn {
       preview: '',
     },
   ];
-  if (shouldScroll) scrollToBottom();
+  if (shouldScroll) followToBottom();
   return turnFor(key)!;
 }
 
@@ -61,8 +61,7 @@ function updateThinkingBubble(name: string, label: string, detail?: string) {
   turn.verb = label;
   // The target line keeps its LAST text when detail is absent (only hidden flips).
   if (detail) {
-    turn.detail =
-      detail.length > THINKING_DETAIL_MAX ? `${detail.slice(0, THINKING_DETAIL_MAX - 1)}…` : detail;
+    turn.detail = detail.length > THINKING_DETAIL_MAX ? `${detail.slice(0, THINKING_DETAIL_MAX - 1)}…` : detail;
   } else if (turn.detail) {
     turn.detail = null;
   }
@@ -153,7 +152,7 @@ function pushReasoning(name: string, text: string, full?: string) {
   );
 
   const shouldScroll = isNearBottom() || isForcedScroll();
-  if (shouldScroll) scrollToBottom();
+  if (shouldScroll) followToBottom();
 }
 
 /**
@@ -170,7 +169,7 @@ function setReplyPreview(name: string, text: string | null) {
   }
   const shouldScroll = isNearBottom() || isForcedScroll();
   turn.preview = text;
-  if (shouldScroll) scrollToBottom();
+  if (shouldScroll) followToBottom();
 }
 
 /** Per-line fade timers, keyed by feed-line key — cancellable when the buffer
@@ -180,11 +179,12 @@ const feedTimers = new Map<number, ReturnType<typeof setTimeout>>();
 /** Drop a finished turn — its bubble and elapsed timer go with it. */
 export function removeTurn(name: string): void {
   const turn = turnFor(name);
-  if (turn) for (const l of turn.feed) {
-    const t = feedTimers.get(l.key);
-    if (t) clearTimeout(t);
-    feedTimers.delete(l.key);
-  }
+  if (turn)
+    for (const l of turn.feed) {
+      const t = feedTimers.get(l.key);
+      if (t) clearTimeout(t);
+      feedTimers.delete(l.key);
+    }
   thinkingTurns.value = thinkingTurns.value.filter((t) => t.name !== name);
 }
 

@@ -307,3 +307,30 @@ describe('a person’s Redeploy and Extend (Agent → Apps)', () => {
     expect(new Date(out.expires).getTime()).toBeGreaterThan(Date.now() + 29 * 86_400_000);
   });
 });
+
+describe('one deploy of a stack at a time', () => {
+  it('refuses a second deploy of the same stack while the first runs, then allows the next', async () => {
+    let finish!: () => void;
+    const first = control.oneDeployAtATime(
+      'ag-1',
+      'notes',
+      () => new Promise<string>((r) => (finish = () => r('first'))),
+    );
+    await expect(control.oneDeployAtATime('ag-1', 'notes', async () => 'second')).rejects.toThrow(/already deploying/);
+    // Another stack, or the same name in another agent, is not held up.
+    await expect(control.oneDeployAtATime('ag-1', 'other', async () => 'other')).resolves.toBe('other');
+    await expect(control.oneDeployAtATime('ag-2', 'notes', async () => 'ag-2')).resolves.toBe('ag-2');
+    finish();
+    await expect(first).resolves.toBe('first');
+    await expect(control.oneDeployAtATime('ag-1', 'notes', async () => 'next')).resolves.toBe('next');
+  });
+
+  it('lets go after a deploy that fails', async () => {
+    await expect(
+      control.oneDeployAtATime('ag-1', 'notes', async () => {
+        throw new Error('build failed');
+      }),
+    ).rejects.toThrow('build failed');
+    await expect(control.oneDeployAtATime('ag-1', 'notes', async () => 'again')).resolves.toBe('again');
+  });
+});

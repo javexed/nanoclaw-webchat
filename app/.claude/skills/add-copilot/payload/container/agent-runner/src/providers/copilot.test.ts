@@ -70,6 +70,12 @@ function makeProvider(client: unknown, options: ProviderOptionsArg = {}): Copilo
   return provider;
 }
 
+describe('Copilot capabilities', () => {
+  it('declares MCP tools, so the prompt describes send_message and destinations', () => {
+    expect(new CopilotProvider({}, () => ({}) as CopilotClient).supportsMcpTools).toBe(true);
+  });
+});
+
 describe('Copilot client options', () => {
   it('authenticates with the gateway placeholder and never with ambient GitHub tokens', () => {
     const options = copilotClientOptions({

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#1a1a2e" />
+    <meta name="theme-color" content="#1a1d24" />
     <title>NanoClaw Chat</title>
     <link rel="manifest" href="/manifest.json" crossorigin="use-credentials" />
     <!-- Declare an icon so the browser doesn't fall back to a (404) /favicon.ico -->
@@ -625,8 +625,10 @@
               </div>
               <form id="agent-detail-form" class="agent-detail-form">
                 <div class="agent-subtabs" role="tablist" aria-label="Agent settings sections">
-                  <button type="button" class="agent-subtab active" data-subtab="settings" role="tab" aria-selected="true">Settings</button>
+                  <button type="button" class="agent-subtab active" data-subtab="settings" role="tab" aria-selected="true">Overview</button>
                   <button type="button" class="agent-subtab" data-subtab="instructions" role="tab" aria-selected="false">Instructions</button>
+                  <button type="button" class="agent-subtab" data-subtab="tools" role="tab" aria-selected="false">Tools</button>
+                  <button type="button" class="agent-subtab" data-subtab="access" role="tab" aria-selected="false">Access</button>
                 </div>
                 <div class="agent-subtab-panel" data-subtab-panel="settings">
                 <div class="agent-status-field">
@@ -691,6 +693,25 @@
                   </div>
                   <pre id="agent-harness-install" class="wizard-code" aria-live="polite" hidden></pre>
                 </div>
+                <!-- Rooms this agent is wired to (assign / unassign) via the shared
+                     attach picker. -->
+                <details class="agent-accordion" open>
+                  <summary class="agent-accordion-summary"><span class="form-label">Rooms</span><span class="agent-accordion-count" id="agent-rooms-count"></span></summary>
+                  <div id="agent-rooms-section" class="agent-rooms-section">
+                    <ul id="agent-wired-rooms" class="room-wired-agents"></ul>
+                    <button type="button" id="agent-add-room-toggle" class="btn btn-secondary">+ Wire to room</button>
+                  </div>
+                </details>
+                <!-- Active sessions — reset a stuck/thrashing one (injects /clear),
+                     including background a2a sessions no room-typed command reaches. -->
+                <details class="agent-accordion">
+                  <summary class="agent-accordion-summary"><span class="form-label">Sessions</span><span class="agent-accordion-count" id="agent-sessions-count"></span></summary>
+                  <div id="agent-sessions-section" class="agent-sessions-section">
+                    <ul id="agent-sessions-list" class="agent-sessions-list"></ul>
+                  </div>
+                </details>
+                </div>
+                <div class="agent-subtab-panel" data-subtab-panel="tools" hidden>
                 <!-- MCP servers attached to this agent — a compact list + shared
                      attach picker over the registry (the MCP tab defines servers;
                      this only attaches/detaches them). -->
@@ -737,6 +758,41 @@
                   <summary class="agent-accordion-summary"><span class="form-label">Apps</span><span class="agent-accordion-count" id="agent-apps-count"></span></summary>
                   <div id="agent-apps" class="agent-apps-section"></div>
                 </details>
+                <!-- Learning defaults (learning loop): the agent-level layer —
+                     applies in every room without a 🎓 room override. -->
+                <details class="agent-accordion">
+                  <summary class="agent-accordion-summary"><span class="form-label">Learning defaults</span><span class="agent-accordion-count" id="agent-learning-count"></span></summary>
+                  <div id="agent-learning-section" class="agent-learning-section">
+                    <p class="room-prime-note">Room 🎓 settings override these.</p>
+                    <div class="agent-learning-row">
+                      <span>Auto-distill busy turns</span>
+                      <div class="setting-options" id="agent-learning-distill" role="group" aria-label="Auto-distill default">
+                        <button type="button" class="setting-option" data-on="1">On</button>
+                        <button type="button" class="setting-option" data-on="0">Off</button>
+                      </div>
+                    </div>
+                    <div class="agent-learning-row" id="agent-learning-keep-row">
+                      <span>Auto-keep drafts</span>
+                      <div class="setting-options" id="agent-learning-keep" role="group" aria-label="Auto-keep default">
+                        <button type="button" class="setting-option" data-on="1">On</button>
+                        <button type="button" class="setting-option" data-on="0">Off</button>
+                      </div>
+                    </div>
+                    <div class="agent-learning-row">
+                      <span>Review model</span>
+                      <select id="agent-learning-review-model" class="stt-cleanup-select" aria-label="Review model"></select>
+                    </div>
+                    <div class="agent-learning-row">
+                      <span>Review input</span>
+                      <div class="setting-options" id="agent-learning-review-input" role="group" aria-label="Review input">
+                        <button type="button" class="setting-option" data-value="digest">Digest</button>
+                        <button type="button" class="setting-option" data-value="replay">Replay</button>
+                      </div>
+                    </div>
+                  </div>
+                </details>
+                </div>
+                <div class="agent-subtab-panel" data-subtab-panel="access" hidden>
                 <!-- Secrets this agent sends, grouped by who they reach: only you,
                      everyone on this agent, all agents, other people's own. Only
                      meaningful once the agent is isolated: in the default `all`
@@ -854,56 +910,6 @@
                       </label>
                       <button id="agent-key-create" class="btn btn-primary" type="button">Create key</button>
                     </div>
-                  </div>
-                </details>
-                <!-- Learning defaults (learning loop): the agent-level layer —
-                     applies in every room without a 🎓 room override. -->
-                <details class="agent-accordion">
-                  <summary class="agent-accordion-summary"><span class="form-label">Learning defaults</span><span class="agent-accordion-count" id="agent-learning-count"></span></summary>
-                  <div id="agent-learning-section" class="agent-learning-section">
-                    <p class="room-prime-note">Room 🎓 settings override these.</p>
-                    <div class="agent-learning-row">
-                      <span>Auto-distill busy turns</span>
-                      <div class="setting-options" id="agent-learning-distill" role="group" aria-label="Auto-distill default">
-                        <button type="button" class="setting-option" data-on="1">On</button>
-                        <button type="button" class="setting-option" data-on="0">Off</button>
-                      </div>
-                    </div>
-                    <div class="agent-learning-row" id="agent-learning-keep-row">
-                      <span>Auto-keep drafts</span>
-                      <div class="setting-options" id="agent-learning-keep" role="group" aria-label="Auto-keep default">
-                        <button type="button" class="setting-option" data-on="1">On</button>
-                        <button type="button" class="setting-option" data-on="0">Off</button>
-                      </div>
-                    </div>
-                    <div class="agent-learning-row">
-                      <span>Review model</span>
-                      <select id="agent-learning-review-model" class="stt-cleanup-select" aria-label="Review model"></select>
-                    </div>
-                    <div class="agent-learning-row">
-                      <span>Review input</span>
-                      <div class="setting-options" id="agent-learning-review-input" role="group" aria-label="Review input">
-                        <button type="button" class="setting-option" data-value="digest">Digest</button>
-                        <button type="button" class="setting-option" data-value="replay">Replay</button>
-                      </div>
-                    </div>
-                  </div>
-                </details>
-                <!-- Rooms this agent is wired to (assign / unassign) via the shared
-                     attach picker. -->
-                <details class="agent-accordion" open>
-                  <summary class="agent-accordion-summary"><span class="form-label">Rooms</span><span class="agent-accordion-count" id="agent-rooms-count"></span></summary>
-                  <div id="agent-rooms-section" class="agent-rooms-section">
-                    <ul id="agent-wired-rooms" class="room-wired-agents"></ul>
-                    <button type="button" id="agent-add-room-toggle" class="btn btn-secondary">+ Wire to room</button>
-                  </div>
-                </details>
-                <!-- Active sessions — reset a stuck/thrashing one (injects /clear),
-                     including background a2a sessions no room-typed command reaches. -->
-                <details class="agent-accordion">
-                  <summary class="agent-accordion-summary"><span class="form-label">Sessions</span><span class="agent-accordion-count" id="agent-sessions-count"></span></summary>
-                  <div id="agent-sessions-section" class="agent-sessions-section">
-                    <ul id="agent-sessions-list" class="agent-sessions-list"></ul>
                   </div>
                 </details>
                 </div>
@@ -2020,8 +2026,13 @@
           <span>Admin</span>
         </div>
         <div class="admin-body">
+          <div class="agent-subtabs admin-tabs" role="tablist" aria-label="Admin sections">
+            <button type="button" class="agent-subtab active" data-admin-tab="access" role="tab" aria-selected="true">Access</button>
+            <button type="button" class="agent-subtab" data-admin-tab="policy" role="tab" aria-selected="false">Policy</button>
+            <button type="button" class="agent-subtab" data-admin-tab="system" role="tab" aria-selected="false">System</button>
+          </div>
           <div class="admin-columns">
-            <div class="admin-group">
+            <div class="admin-group" data-admin-tab="system">
               <div class="admin-group-title">Setup</div>
               <div id="settings-wizard" class="settings-credentials" hidden>
                 <h3 class="settings-section-title">Setup wizard</h3>
@@ -2037,7 +2048,7 @@
                 </div>
               </div>
             </div>
-            <div class="admin-group">
+            <div class="admin-group" data-admin-tab="access">
               <div class="admin-group-title">Access &amp; credentials</div>
               <div id="settings-credentials" class="settings-credentials" hidden>
                 <h3 class="settings-section-title">User credentials</h3>
@@ -2059,75 +2070,83 @@
                     <button class="setting-option" data-provider="grok">Grok</button>
                   </div>
                 </div>
-                <!-- Codex provider install — Install button when Codex isn't in the
-                     agent image yet, green ✓ badge once it is. Runs the SAME two-phase
-                     (build → host restart) flow the wizard uses (shared runCodexInstall);
-                     on success codexAvailable flips and the Codex pill above enables. -->
-                <div class="setting-group install-row" id="settings-codex-install" hidden>
-                  <span class="setting-label">Codex (ChatGPT)</span>
-                  <button id="codex-install-btn" class="btn btn-secondary" type="button">Install Codex…</button>
-                  <span id="codex-installed-badge" class="install-badge" hidden>
-                    <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>&nbsp;Installed
-                  </span>
-                </div>
-                <div id="codex-install-progress" hidden>
-                  <pre id="codex-install-log" class="roster-refresh-log"></pre>
-                </div>
-                <!-- OpenCode harness install — Install button when the OpenCode stack isn't
-                     in the agent image yet, green ✓ badge once it is. Runs the SAME two-phase
-                     (build → host restart) flow the wizard uses (shared runOpencodeInstall);
-                     on success opencodeAvailable flips and an agent's Harness can be set to it. -->
-                <div class="setting-group install-row" id="settings-opencode-install" hidden>
-                  <span class="setting-label">OpenCode harness</span>
-                  <button id="opencode-install-btn" class="btn btn-secondary" type="button">Install OpenCode…</button>
-                  <span id="opencode-installed-badge" class="install-badge" hidden>
-                    <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>&nbsp;Installed
-                  </span>
-                </div>
-                <div id="opencode-install-progress" hidden>
-                  <pre id="opencode-install-log" class="roster-refresh-log"></pre>
-                </div>
-                <!-- Grok provider install — Install button when the Grok payload isn't
-                     in the tree yet, green ✓ badge once it is. Same two-phase (build →
-                     host restart) flow as the others via the shared runner; on success
-                     grokAvailable flips and the Grok pill above enables. Grok's chain
-                     always rebuilds the image: its CLI is a native binary baked by a
-                     Dockerfile ARG, not an npm entry, so a skipped rebuild would leave a
-                     wired provider whose binary does not exist. -->
-                <div class="setting-group install-row" id="settings-grok-install" hidden>
-                  <span class="setting-label">Grok</span>
-                  <button id="grok-install-btn" class="btn btn-secondary" type="button">Install Grok…</button>
-                  <span id="grok-installed-badge" class="install-badge" hidden>
-                    <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>&nbsp;Installed
-                  </span>
-                </div>
-                <div id="grok-install-progress" hidden>
-                  <pre id="grok-install-log" class="roster-refresh-log"></pre>
-                </div>
-                <!-- GitHub Copilot provider install — the same two-phase (build → host
-                     restart) flow as the others. Connecting is on its setup-wizard card. -->
-                <div class="setting-group install-row" id="settings-copilot-install" hidden>
-                  <span class="setting-label">GitHub Copilot</span>
-                  <button id="copilot-install-btn" class="btn btn-secondary" type="button">Install GitHub Copilot…</button>
-                  <span id="copilot-installed-badge" class="install-badge" hidden>
-                    <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>&nbsp;Installed
-                  </span>
-                </div>
-                <div id="copilot-install-progress" hidden>
-                  <pre id="copilot-install-log" class="roster-refresh-log"></pre>
-                </div>
-                <!-- pi harness install — the minimal local harness (add-pi-stack).
-                     Same two-phase (build → restart) flow via the shared runner;
-                     on success piAvailable flips and Agent → Harness gains pi. -->
-                <div class="setting-group install-row" id="settings-pi-install" hidden>
-                  <span class="setting-label">pi harness</span>
-                  <button id="pi-install-btn" class="btn btn-secondary" type="button">Install pi…</button>
-                  <span id="pi-installed-badge" class="install-badge" hidden>
-                    <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>&nbsp;Installed
-                  </span>
-                </div>
-                <div id="pi-install-progress" hidden>
-                  <pre id="pi-install-log" class="roster-refresh-log"></pre>
+                <!-- Provider installs as one list: a row per provider, an Install
+                     button or an Installed tag on the right. The whole group hides
+                     when no row is offered (style.css .provider-group). -->
+                <div class="setting-group provider-group">
+                  <span class="setting-label">Providers</span>
+                  <div class="provider-list">
+                    <!-- Codex provider install — Install button when Codex isn't in the
+                         agent image yet, green ✓ badge once it is. Runs the SAME two-phase
+                         (build → host restart) flow the wizard uses (shared runCodexInstall);
+                         on success codexAvailable flips and the Codex pill above enables. -->
+                    <div class="setting-group install-row" id="settings-codex-install" hidden>
+                      <span class="setting-label">Codex (ChatGPT)</span>
+                      <button id="codex-install-btn" class="btn btn-secondary" type="button">Install Codex…</button>
+                      <span id="codex-installed-badge" class="install-badge" hidden>
+                        <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>&nbsp;Installed
+                      </span>
+                    </div>
+                    <div id="codex-install-progress" hidden>
+                      <pre id="codex-install-log" class="roster-refresh-log"></pre>
+                    </div>
+                    <!-- OpenCode harness install — Install button when the OpenCode stack isn't
+                         in the agent image yet, green ✓ badge once it is. Runs the SAME two-phase
+                         (build → host restart) flow the wizard uses (shared runOpencodeInstall);
+                         on success opencodeAvailable flips and an agent's Harness can be set to it. -->
+                    <div class="setting-group install-row" id="settings-opencode-install" hidden>
+                      <span class="setting-label">OpenCode harness</span>
+                      <button id="opencode-install-btn" class="btn btn-secondary" type="button">Install OpenCode…</button>
+                      <span id="opencode-installed-badge" class="install-badge" hidden>
+                        <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>&nbsp;Installed
+                      </span>
+                    </div>
+                    <div id="opencode-install-progress" hidden>
+                      <pre id="opencode-install-log" class="roster-refresh-log"></pre>
+                    </div>
+                    <!-- Grok provider install — Install button when the Grok payload isn't
+                         in the tree yet, green ✓ badge once it is. Same two-phase (build →
+                         host restart) flow as the others via the shared runner; on success
+                         grokAvailable flips and the Grok pill above enables. Grok's chain
+                         always rebuilds the image: its CLI is a native binary baked by a
+                         Dockerfile ARG, not an npm entry, so a skipped rebuild would leave a
+                         wired provider whose binary does not exist. -->
+                    <div class="setting-group install-row" id="settings-grok-install" hidden>
+                      <span class="setting-label">Grok</span>
+                      <button id="grok-install-btn" class="btn btn-secondary" type="button">Install Grok…</button>
+                      <span id="grok-installed-badge" class="install-badge" hidden>
+                        <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>&nbsp;Installed
+                      </span>
+                    </div>
+                    <div id="grok-install-progress" hidden>
+                      <pre id="grok-install-log" class="roster-refresh-log"></pre>
+                    </div>
+                    <!-- GitHub Copilot provider install — the same two-phase (build → host
+                         restart) flow as the others. Connecting is on its setup-wizard card. -->
+                    <div class="setting-group install-row" id="settings-copilot-install" hidden>
+                      <span class="setting-label">GitHub Copilot</span>
+                      <button id="copilot-install-btn" class="btn btn-secondary" type="button">Install GitHub Copilot…</button>
+                      <span id="copilot-installed-badge" class="install-badge" hidden>
+                        <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>&nbsp;Installed
+                      </span>
+                    </div>
+                    <div id="copilot-install-progress" hidden>
+                      <pre id="copilot-install-log" class="roster-refresh-log"></pre>
+                    </div>
+                    <!-- pi harness install — the minimal local harness (add-pi-stack).
+                         Same two-phase (build → restart) flow via the shared runner;
+                         on success piAvailable flips and Agent → Harness gains pi. -->
+                    <div class="setting-group install-row" id="settings-pi-install" hidden>
+                      <span class="setting-label">pi harness</span>
+                      <button id="pi-install-btn" class="btn btn-secondary" type="button">Install pi…</button>
+                      <span id="pi-installed-badge" class="install-badge" hidden>
+                        <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>&nbsp;Installed
+                      </span>
+                    </div>
+                    <div id="pi-install-progress" hidden>
+                      <pre id="pi-install-log" class="roster-refresh-log"></pre>
+                    </div>
+                  </div>
                 </div>
               </div>
               <!-- Scaling (owners and global admins): machines that joined NanoClaw.
@@ -2139,7 +2158,8 @@
               <div id="settings-secrets" class="settings-credentials" hidden>
                 <h3 class="settings-section-title">Secrets for all agents</h3>
                 <ul id="secrets-list" class="skill-sources-list"></ul>
-                <div class="secret-form">
+                <button id="secret-open" class="btn btn-secondary secret-open" type="button">Add secret</button>
+                <div class="secret-form" id="secret-form" hidden>
                   <div class="secret-field secret-kind">
                     <span class="form-label">Type</span>
                     <div id="secret-kind" class="setting-options" role="group" aria-label="Credential type">
@@ -2197,13 +2217,13 @@
               </div>
             </div>
             <!-- Publishing routes for agents' apps (publishing.ts). Owner only. -->
-            <div class="admin-group">
+            <div class="admin-group" data-admin-tab="access">
               <div class="admin-group-title">Publishing</div>
               <div id="settings-publishing" class="settings-credentials" hidden>
                 <div id="publishing-panel"></div>
               </div>
             </div>
-            <div class="admin-group">
+            <div class="admin-group" data-admin-tab="policy">
               <div class="admin-group-title">Policy</div>
               <div id="settings-prejudge" class="settings-credentials" hidden>
                 <h3 class="settings-section-title">Approval pre-judge</h3>
@@ -2274,7 +2294,7 @@
                 </div>
               </div>
             </div>
-            <div class="admin-group">
+            <div class="admin-group" data-admin-tab="system">
               <div class="admin-group-title">Maintenance</div>
               <div class="settings-credentials" id="settings-audit" hidden>
                 <div class="settings-section-head">

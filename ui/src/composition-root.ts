@@ -27,6 +27,7 @@ import {
   wireDetailOverlay,
   wireManageTabs,
   wireMobileBack,
+  wireResumeFocusRelease,
   wireServiceWorker,
   wireSortToggle,
   wireVisibilityRefresh,
@@ -57,7 +58,7 @@ import {
   wireRoutingProfiles,
 } from './features/routing.js';
 
-import { toggleAdmin } from './features/admin.js';
+import { toggleAdmin, wireAdminTabs } from './features/admin.js';
 import { toggleSigninPage } from './features/signin-page.js';
 import {
   permsRefreshCreateUI,
@@ -464,6 +465,7 @@ $('#handle-input')?.addEventListener('keydown', (e) => {
 // A backgrounded mobile tab can lose its socket without onclose, or miss pushes
 // while throttled: resync on return to foreground.
 wireVisibilityRefresh();
+wireResumeFocusRelease();
 
 // Safety-net approvals poll while visible: a foreground socket can die silently
 // and drop an `approval` push with nothing to trigger a catch-up. Idempotent;
@@ -566,6 +568,7 @@ wireListSearch('#agent-skills-search', agentSkillsQuery);
 // Permissions / admin / sign-in view chrome.
 $('#perms-exit')!.addEventListener('click', togglePermissions);
 $('#admin-exit')!.addEventListener('click', toggleAdmin);
+wireAdminTabs();
 $('#signin-exit')!.addEventListener('click', toggleSigninPage);
 $('#perms-refresh')!.addEventListener('click', refreshPermissions);
 wirePermsNew();
