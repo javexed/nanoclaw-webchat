@@ -101,3 +101,14 @@ export async function apiJson(
   }
   return data;
 }
+
+/**
+ * A failed load's toast: what failed, and why — apiJson's message (the
+ * server's error or the HTTP status), or the browser's reason when no response
+ * arrived. A bare "Could not load" hides whether it was the network, the
+ * session or the server.
+ */
+export function loadErrorText(what: string, err: unknown): string {
+  const why = err instanceof Error ? err.message : '';
+  return why ? `Could not load ${what}: ${why}` : `Could not load ${what}`;
+}
