@@ -170,7 +170,9 @@ again to widen who can open it (for `specific`, naming anyone new), or to move
 it to another route, is another card. The approvals pre-judge never
 approves it. `unexpose` is immediate. Apps of a stopped workload, or on a
 route that is switched off, answer 404 at the gateway; a deleted workload's
-apps are removed.
+apps are removed. A redeploy of a running workload keeps its apps served from
+the previous containers until `compose up` replaces them, and a build that
+fails leaves those containers running (state `running`, with the error).
 
 **Deploy and publish on one card.** `ncl workloads up --name <n> --file <f>
 --reason <r> --publish tailnet|cloudflare [--who …] [--emails …] [--service …]

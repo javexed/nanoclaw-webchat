@@ -73,6 +73,7 @@ import {
   findWorkload,
   insertWorkload,
   listWorkloads,
+  markServingWhileDeploying,
   noteBuild,
   quotaFor,
   updateWorkload,
@@ -371,6 +372,7 @@ async function deploy(w: Workload, agentGroupId: string): Promise<Workload> {
     return await deployOnce(w, agentGroupId);
   } finally {
     inFlight.delete(w.id);
+    markServingWhileDeploying(w.id, false);
     // A failed deploy, or one that dropped its egress, gives the listener up when nothing else of the agent needs it.
     await releaseEgress(agentGroupId);
   }
@@ -406,6 +408,11 @@ async function deployOnce(w: Workload, agentGroupId: string): Promise<Workload> 
     w.addresses,
     taken,
   );
+  // A running stack keeps serving while the new version builds: its containers
+  // answer until `compose up` swaps them, and a build that fails leaves them be.
+  const wasRunning = w.state === 'running';
+  let swapping = false;
+  markServingWhileDeploying(w.id, wasRunning);
   w = await updateWorkload(w.id, { addresses, state: 'deploying', lastError: null, asleepAt: null });
   try {
     const builds = Object.keys(w.stack.compose.services).filter((n) => w.stack.compose.services[n].build !== undefined);
@@ -427,11 +434,19 @@ async function deployOnce(w: Workload, agentGroupId: string): Promise<Workload> 
       // An image may not carry NanoClaw's labels (they mark agent containers), whatever its Dockerfile says.
       await refuseReservedImageLabels(Object.values(images));
     }
+    swapping = true;
     await compose(w, ['up', '-d', '--remove-orphans', '--no-build', '--pull', 'never'], 600_000);
     await pruneOldImages(w);
   } catch (err) {
     audit({ type: 'workload.deploy', actor: actor(agentGroupId), effect: 'failed', detail: { workload: w.id } });
-    return updateWorkload(w.id, { state: 'failed', lastError: String((err as Error).message ?? err).slice(-2000) });
+    const why = String((err as Error).message ?? err);
+    // Nothing was swapped: the previous version is still up and stays served.
+    if (wasRunning && !swapping)
+      return updateWorkload(w.id, {
+        state: 'running',
+        lastError: `not deployed, the previous version is still running: ${why}`.slice(-2000),
+      });
+    return updateWorkload(w.id, { state: 'failed', lastError: why.slice(-2000) });
   }
   // On a worker the agent reaches its stack through its proxy over the link (index.ts).
   if (!remote) await joinAgentContainers(agentGroupId, network).catch(() => 0);

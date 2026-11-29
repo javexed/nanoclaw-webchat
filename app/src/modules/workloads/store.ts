@@ -6,6 +6,19 @@ import type { CheckedStack, Quota } from './policy.js';
 
 export type WorkloadState = 'deploying' | 'running' | 'stopped' | 'failed' | 'deleted';
 
+/**
+ * Stacks being redeployed whose previous containers still answer. Their routes
+ * stay served through the build (gateway/live.ts) until `compose up` swaps the
+ * containers; control.ts sets and clears it. In memory: a restart mid-deploy
+ * leaves the stack to reconcile.ts.
+ */
+const servingWhileDeploying = new Set<string>();
+export const servesWhileDeploying = (workloadId: string): boolean => servingWhileDeploying.has(workloadId);
+export function markServingWhileDeploying(workloadId: string, on: boolean): void {
+  if (on) servingWhileDeploying.add(workloadId);
+  else servingWhileDeploying.delete(workloadId);
+}
+
 export interface Workload {
   id: string;
   agentGroupId: string;
