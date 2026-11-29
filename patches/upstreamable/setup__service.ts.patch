@@ -1,8 +1,8 @@
 diff --git a/setup/service.ts b/setup/service.ts
-index dfd9adeb..f70838a1 100644
+index 6cc2b61..43e6440 100644
 --- a/setup/service.ts
 +++ b/setup/service.ts
-@@ -550,6 +550,12 @@ export function renderSystemdUnit(
+@@ -538,6 +538,12 @@ export function renderSystemdUnit(
      .map(([key, value]) => `\nEnvironment=${key}=${value}`)
      .join('');
  
@@ -15,7 +15,7 @@ index dfd9adeb..f70838a1 100644
    return `[Unit]
  Description=NanoClaw Personal Assistant
  After=network.target
-@@ -562,7 +568,7 @@ Restart=always
+@@ -550,7 +556,7 @@ Restart=always
  RestartSec=5
  KillMode=process
  Environment=HOME=${homeDir}
@@ -24,47 +24,3 @@ index dfd9adeb..f70838a1 100644
  StandardOutput=append:${projectRoot}/logs/nanoclaw.log
  StandardError=append:${projectRoot}/logs/nanoclaw.error.log
  
-@@ -612,13 +618,30 @@ async function setupSystemd(projectRoot: string, nodePath: string, homeDir: stri
- 
-   // Enable lingering so the user service survives SSH logout.
-   // Without linger, systemd terminates all user processes when the last session closes.
-+  let lingerEnabled = runningAsRoot;
-   if (!runningAsRoot) {
-+    // Unprivileged `loginctl enable-linger` exits 1 with "Access denied" on a box
-+    // with no polkit agent — which is every headless SSH install — so try sudo too.
-+    for (const cmd of ['loginctl enable-linger', 'sudo -n loginctl enable-linger "$(id -un)"']) {
-+      try {
-+        execSync(cmd, { stdio: 'ignore' });
-+        break;
-+      } catch {
-+        /* try the next form */
-+      }
-+    }
-+    // Ask systemd what is TRUE rather than trusting an exit code. This was
-+    // reported as `!runningAsRoot`, i.e. "enabled" on every non-root install
-+    // whether or not it took — an install whose service then died at logout
-+    // still logged linger_enabled: true.
-     try {
--      execSync('loginctl enable-linger', { stdio: 'ignore' });
--      log.info('Enabled loginctl linger for current user');
--    } catch (err) {
--      log.warn('loginctl enable-linger failed — service may stop on SSH logout', { err });
-+      lingerEnabled =
-+        execSync('loginctl show-user "$(id -un)" -p Linger --value', { encoding: 'utf-8' }).trim() === 'yes';
-+    } catch {
-+      lingerEnabled = false;
-     }
-+    if (lingerEnabled) log.info('Enabled loginctl linger for current user');
-+    else log.warn('linger is NOT enabled — the service will stop when your last session closes');
-   }
- 
-   // Enable and start
-@@ -679,7 +702,7 @@ async function setupSystemd(projectRoot: string, nodePath: string, homeDir: stri
-     ...(dockerAccess.stale ? { DOCKER_GROUP_STALE: true } : {}),
-     ...(dockerAccess.setfaclMissing ? { SETFACL_MISSING: true } : {}),
-     ...proxyStatusFields,
--    LINGER_ENABLED: !runningAsRoot,
-+    LINGER_ENABLED: lingerEnabled,
-     STATUS: 'success',
-     LOG: 'logs/setup.log',
-   });

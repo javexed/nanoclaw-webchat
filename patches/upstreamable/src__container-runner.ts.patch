@@ -1,14 +1,9 @@
 diff --git a/src/container-runner.ts b/src/container-runner.ts
-index e6eed3c5..aa7b2397 100644
+index 7963af0..7e95f0e 100644
 --- a/src/container-runner.ts
 +++ b/src/container-runner.ts
-@@ -24,10 +24,13 @@ import {
-   INSTALL_SLUG,
-   TIMEZONE,
- } from './config.js';
-+import { ensureFreshAgentImage } from './agent-image-freshness.js';
- import { CONTAINER_PLUGINS_DIR, materializeContainerJson } from './container-config.js';
- import { getContainerConfig } from './db/container-configs.js';
+@@ -28,6 +28,8 @@ import { CONTAINER_PLUGINS_DIR, materializeContainerJson } from './container-con
+ import { getAllContainerConfigs, getContainerConfig } from './db/container-configs.js';
  import { updateContainerConfigScalars } from './db/container-configs.js';
  import { CONTAINER_RUNTIME_BIN } from './container-runtime.js';
 +import { makeContainerWritable } from './container-runtime-extras.js';
@@ -16,7 +11,7 @@ index e6eed3c5..aa7b2397 100644
  import {
    notifyContainerExit,
    resolveContainerEnv,
-@@ -63,6 +66,13 @@ import {
+@@ -63,6 +65,13 @@ import {
  } from './gateway-providers/index.js';
  import { releaseGatewaySession, type GatewaySessionControl } from './gateway-session-lifecycle.js';
  import { initGroupFilesystem } from './group-init.js';
@@ -30,7 +25,7 @@ index e6eed3c5..aa7b2397 100644
  import { getAgentMailbox } from './mailbox/index.js';
  import { stopTypingRefresh } from './modules/typing/index.js';
  import { log } from './log.js';
-@@ -95,7 +105,9 @@ import {
+@@ -95,7 +104,9 @@ import {
    sessionDir,
    writeSessionContext,
    writeSessionRouting,
@@ -40,7 +35,7 @@ index e6eed3c5..aa7b2397 100644
  import type { AgentGroup, Session } from './types.js';
  
  /**
-@@ -231,6 +243,12 @@ export function getContainerStartedAtMs(sessionId: string): number | undefined {
+@@ -231,6 +242,12 @@ export function getContainerStartedAtMs(sessionId: string): number | undefined {
    return activeContainers.get(sessionId)?.startedAtMs;
  }
  
@@ -53,7 +48,7 @@ index e6eed3c5..aa7b2397 100644
  /** Stop host-local observation without revoking resources that may survive restart. */
  export async function abortGatewaySessionObservers(reason = 'host-shutdown'): Promise<void> {
    await Promise.all(
-@@ -422,9 +440,13 @@ export function wakeContainer(session: Session): Promise<boolean> {
+@@ -422,10 +439,14 @@ export function wakeContainer(session: Session): Promise<boolean> {
      return existing;
    }
    const promise = spawnContainer(session)
@@ -64,11 +59,12 @@ index e6eed3c5..aa7b2397 100644
 +    })
      .catch((err) => {
        log.warn('wakeContainer failed — host-sweep will retry', { sessionId: session.id, err });
+       logPolicyRefusal(session.id, err);
 +      void noteSpawnFailure(session, err); // never rejects: its body is one try/catch
        return false;
      })
      .finally(() => {
-@@ -434,6 +456,77 @@ export function wakeContainer(session: Session): Promise<boolean> {
+@@ -435,6 +456,77 @@ export function wakeContainer(session: Session): Promise<boolean> {
    return promise;
  }
  
@@ -143,10 +139,10 @@ index e6eed3c5..aa7b2397 100644
 +  );
 +}
 +
- async function spawnContainer(session: Session): Promise<void> {
-   if (pendingAdoptions.has(session.id)) {
-     // A running container is waiting to be re-fenced after a failed adoption
-@@ -456,6 +549,13 @@ async function spawnContainer(session: Session): Promise<void> {
+ /** A start the driver refuses on policy fails the same way on every retry; say so at error level. */
+ function logPolicyRefusal(sessionId: string, err: unknown): void {
+   const failure = err as { kind?: unknown; detail?: unknown } | null;
+@@ -468,6 +560,13 @@ async function spawnContainer(session: Session): Promise<void> {
      const { writeDestinations } = await import('./modules/agent-to-agent/write-destinations.js');
      await writeDestinations(agentGroup.id, session.id);
    }
@@ -160,17 +156,7 @@ index e6eed3c5..aa7b2397 100644
    await writeSessionRouting(agentGroup.id, session.id);
    const mailboxKey = { agentGroupId: agentGroup.id, sessionId: session.id };
    const mailbox = getAgentMailbox();
-@@ -465,9 +565,19 @@ async function spawnContainer(session: Session): Promise<void> {
-   // the config object, threaded through provider resolution, buildMounts,
-   // and buildContainerArgs so we don't re-read.
-   const containerConfig = await materializeContainerJson(agentGroup.id);
-+  // An agent's own image built on an older base keeps the old runner: rebuild it first.
-+  if (containerConfig.imageTag) {
-+    await ensureFreshAgentImage(agentGroup.id, containerConfig.imageTag, {
-+      imageBuild: getSessionDriver().capabilities().imageBuild,
-+      build: buildAgentGroupImage,
-+    });
-+  }
+@@ -484,6 +583,9 @@ async function spawnContainer(session: Session): Promise<void> {
  
    const providerName = resolveProviderName(session.agent_provider, containerConfig.provider);
    await initGroupFilesystem(agentGroup, { provider: providerName });
@@ -180,7 +166,7 @@ index e6eed3c5..aa7b2397 100644
  
    // Resolve the effective provider + any host-side contribution it declares
    // (extra mounts, env passthrough). Computed once and threaded through both
-@@ -881,6 +991,9 @@ export function killContainer(sessionId: string, reason: string, onExit?: () =>
+@@ -897,6 +999,9 @@ export function killContainer(sessionId: string, reason: string, onExit?: () =>
      entry.exitCallbacks.push(onExit);
    }
  
@@ -190,7 +176,7 @@ index e6eed3c5..aa7b2397 100644
    entry.stopReason = reason;
    log.info('Killing container', { sessionId, reason, containerName: entry.containerName });
    void entry.handle.stop(reason).then(
-@@ -1224,6 +1337,20 @@ export async function buildMounts(
+@@ -1240,6 +1345,20 @@ export async function buildMounts(
      scope,
    });
  
@@ -211,7 +197,7 @@ index e6eed3c5..aa7b2397 100644
    // Agent group folder at /workspace/agent (RW for working files + shared memory)
    mounts.push({
      hostPath: groupDir,
-@@ -1317,6 +1444,12 @@ export async function buildMounts(
+@@ -1333,6 +1452,12 @@ export async function buildMounts(
        }
      }
    } else if (defaultSurfaces) {
@@ -224,7 +210,7 @@ index e6eed3c5..aa7b2397 100644
      mounts.push({
        hostPath: claudeDir,
        containerPath: '/home/node/.claude',
-@@ -1326,6 +1459,16 @@ export async function buildMounts(
+@@ -1342,6 +1467,16 @@ export async function buildMounts(
      });
    }
  
@@ -241,7 +227,7 @@ index e6eed3c5..aa7b2397 100644
    // Shared agent-runner source — read-only, same code for all groups.
    const agentRunnerSrc = path.join(projectRoot, 'container', 'agent-runner', 'src');
    mounts.push({
-@@ -1347,6 +1490,19 @@ export async function buildMounts(
+@@ -1363,6 +1498,19 @@ export async function buildMounts(
        scope,
      });
    }
@@ -261,7 +247,7 @@ index e6eed3c5..aa7b2397 100644
  
    // Additional mounts from container config — already vetted by the allowlist.
    if (containerConfig.additionalMounts && containerConfig.additionalMounts.length > 0) {
-@@ -1499,12 +1655,23 @@ export function composeSessionSpec(input: ComposeSessionSpecInput): SessionSpec
+@@ -1515,12 +1663,23 @@ export function composeSessionSpec(input: ComposeSessionSpecInput): SessionSpec
      // The gateway's auxiliary containers ride beside the agent; capability-
      // gated in the spawn path before composition ever runs.
      containers: [agent, ...(gateway.containers ?? [])],
@@ -287,7 +273,7 @@ index e6eed3c5..aa7b2397 100644
        pidsLimit: parsePidsLimit(CONTAINER_PIDS_LIMIT),
        shmSizeMb: SHM_SIZE_MB,
      },
-@@ -1586,16 +1753,8 @@ export function syncSkillSymlinks(
+@@ -1602,16 +1761,8 @@ export function syncSkillSymlinks(
   * from `container/skills/` so newly-added upstream skills appear automatically.
   */
  function selectedSkillNames(containerConfig: import('./container-config.js').ContainerConfig): string[] {

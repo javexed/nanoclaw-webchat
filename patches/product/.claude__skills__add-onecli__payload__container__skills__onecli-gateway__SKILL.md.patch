@@ -1,5 +1,5 @@
 diff --git a/.claude/skills/add-onecli/payload/container/skills/onecli-gateway/SKILL.md b/.claude/skills/add-onecli/payload/container/skills/onecli-gateway/SKILL.md
-index 2e77d450..d3a08778 100644
+index 8403ce2..040bdbb 100644
 --- a/.claude/skills/add-onecli/payload/container/skills/onecli-gateway/SKILL.md
 +++ b/.claude/skills/add-onecli/payload/container/skills/onecli-gateway/SKILL.md
 @@ -6,7 +6,8 @@ description: >-
@@ -12,14 +12,14 @@ index 2e77d450..d3a08778 100644
  compatibility: Requires HTTPS_PROXY set in environment (automatic when launched via `onecli run`)
  metadata:
    author: onecli
-@@ -66,18 +67,90 @@ error response:
- If there is no `connect_url` in the error, tell the user to open the
- OneCLI dashboard and connect the service there.
+@@ -71,20 +72,29 @@ OneCLI dashboard instead of saving another.
+ If the response has no link, tell the user to open the OneCLI dashboard and
+ connect the service there.
  
-+**A credential this agent has no secret for (`credential_not_found`,
-+"No credentials configured for <host>") is different: do not pass on its
-+`secret_url`.** That link opens the OneCLI dashboard on the gateway's own
-+address, which a room participant cannot reach. Send them to webchat instead:
++**On this install, never pass on a `secret_url` or a `manage_url`.** Both
++open the OneCLI dashboard on the gateway's own address, which a room
++participant cannot reach. For a `secret_url` (`credential_not_found`, "No
++credentials configured for <host>"), send them to webchat instead:
 +**Agents → (this agent) → Secrets**, and name exactly what to enter — the
 +`Host` from the error, the path if only part of the site needs it, and for a
 +header that is not a plain bearer token, the header name and value format
@@ -27,18 +27,33 @@ index 2e77d450..d3a08778 100644
 +value in your message, and never use a token you found elsewhere as the
 +secret's value without telling the user where it came from.
 +
-+**`access_restricted` is different again: never pass on its `manage_url`.**
-+A `401` with `"error": "access_restricted"` means a credential for that host
-+exists in the gateway, but this agent may not use it. Its `manage_url` is the
-+gateway's internal admin address, which no browser in the room can open. Say
-+that a credential for `<host>` exists but this agent cannot use it, and ask a
-+room admin to add one in **Agents → (this agent) → Secrets** with that host,
-+reaching "Everyone on this agent", or ask the credential's owner to share it
-+under "All agents". Then retry.
-+
- **Step 2 — Retry after the user connects.** Let the user know you will
- retry once they have connected. When they confirm, retry the original
- request. If the retry still fails, ask if they need help with the setup.
+ **`access_restricted`: OneCLI holds a credential for this host, but none this
+ agent can use for this request.** That does not prove the service you
+ called is connected, whatever the response's message says. Several apps can
+ share one host: Gmail, Google Calendar and Google Drive all use
+ `www.googleapis.com`, so a Calendar request gets `access_restricted` when only
+-Drive is connected. Ask an admin to check in the OneCLI dashboard that the
+-service you called is connected, to connect it if it is not, and then to
+-attach it to this agent, which the dashboard names after this agent group.
+-If it is already attached, its sign-in may have stopped working: ask them to
+-reconnect it. For an app, the response's `manage_url` opens that app's page:
+-it offers to connect the app when no account is there, and each connected
+-account has its agent access. For an API key, the admin turns it on from this
+-agent's page. Saving a key or connecting an app through a link does not give
+-it to you. Until then, every retry gets the same error.
++Drive is connected. Say that a credential for `<host>` exists but this agent
++cannot use it. Ask a room admin to check that the service you called is
++connected, to connect it if it is not, and to add a credential in **Agents → (this agent) → Secrets** with
++that host, reaching "Everyone on this agent", or ask the credential's owner to
++share it under "All agents". If it is already shared, its sign-in may have
++stopped working: ask them to reconnect it. Until then, every retry gets the
++same error.
+ 
+ **Retry once the user confirms.** After a connect link, tell the user up
+ front that the first retry may return `access_restricted` until the
+@@ -92,14 +102,66 @@ credential is attached. A `401` with none of these codes comes from the
+ service itself and usually means the stored key is wrong or expired. Do not
+ retry in a loop.
  
 +## Where a Credential Belongs
 +

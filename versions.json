@@ -1,11 +1,11 @@
 {
   "nanoclaw": {
     "upstreamRepo": "https://github.com/nanocoai/nanoclaw.git",
-    "upstreamRef": "dad1aadf3e6854e863df0000f49baa6358bc5a4e",
+    "upstreamRef": "6b57f87f8871d8a908d8d5b90b7c5abe176b0b8e",
     "seamRepo": "https://github.com/javexed/nanoclaw.git",
     "seamBranch": "pub/module-hooks",
-    "seamRef": "9e433efc2d8e25f4881ed934361f6011adee8d0b",
-    "seamH5Ref": "9e433efc2d8e25f4881ed934361f6011adee8d0b",
+    "seamRef": "44044bfffdf496dd1932203a89466a48c39be1bf",
+    "seamH5Ref": "44044bfffdf496dd1932203a89466a48c39be1bf",
     "seamNote": "pub/module-hooks: 13 upstream files, +192 -0 (insertions only). Hook registries live in src/seam/ and container/agent-runner/src/seam/; SEAM.md in the seam is the ledger."
   },
   "seamApiVersion": 4,

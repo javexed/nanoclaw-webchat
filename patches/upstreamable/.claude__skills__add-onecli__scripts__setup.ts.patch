@@ -1,8 +1,8 @@
 diff --git a/.claude/skills/add-onecli/scripts/setup.ts b/.claude/skills/add-onecli/scripts/setup.ts
-index aeb8e9b7..80b992d4 100644
+index 4acfdfb..a3a7f17 100644
 --- a/.claude/skills/add-onecli/scripts/setup.ts
 +++ b/.claude/skills/add-onecli/scripts/setup.ts
-@@ -212,19 +212,174 @@ export function withLinuxHostGateway(compose: string, platform = process.platfor
+@@ -213,19 +213,174 @@ export function withLinuxHostGateway(compose: string, platform = process.platfor
    return compose.replace(marker, `${marker}    extra_hosts:\n      - "host.docker.internal:host-gateway"\n`);
  }
  
@@ -182,7 +182,7 @@ index aeb8e9b7..80b992d4 100644
  function installOnecli(): { stdout: string; ok: boolean } {
    let stdout = '';
  
-@@ -252,7 +407,7 @@ function installOnecli(): { stdout: string; ok: boolean } {
+@@ -261,7 +416,7 @@ function installOnecli(): { stdout: string; ok: boolean } {
      const onecliEnv = path.join(os.homedir(), '.onecli', '.env');
      writeEnvVar('ONECLI_VERSION', ONECLI_GATEWAY_VERSION, onecliEnv);
      writeEnvVar('ONECLI_BIND_HOST', new URL(gatewayUrl).hostname, onecliEnv);
@@ -191,7 +191,7 @@ index aeb8e9b7..80b992d4 100644
    } catch (err) {
      log.error('OneCLI gateway host mapping failed', { err });
      return { stdout, ok: false };
-@@ -403,6 +558,7 @@ export async function pollHealth(url: string, timeoutMs: number): Promise<boolea
+@@ -463,6 +618,7 @@ export async function pollGatewayReadiness(url: string, timeoutMs: number, fetch
  }
  
  export async function run(args: string[]): Promise<void> {
@@ -199,9 +199,9 @@ index aeb8e9b7..80b992d4 100644
    const requestedRemote = process.env.NANOCLAW_ONECLI_API_HOST?.trim();
    if (requestedRemote && !args.includes('--remote-url')) args = [...args, '--remote-url', requestedRemote];
    const reuse = args.includes('--reuse') || (!requestedRemote && !!onecliVersion() && !!getOnecliApiHost());
-@@ -534,7 +690,9 @@ export async function run(args: string[]): Promise<void> {
-     process.exit(1);
-   }
+@@ -599,7 +755,9 @@ export async function run(args: string[]): Promise<void> {
+   const pg = securePostgres();
+   if (pg.error) postgresFailed(pg.error);
  
 -  const url = extractUrlFromOutput(res.stdout);
 +  // Central reaches the API on loopback: it no longer binds to the bridge (withPrivateServicePorts).

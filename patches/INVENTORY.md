@@ -106,11 +106,9 @@ setup/channels/whatsapp.test.ts
 setup/service.test.ts
     tests for the PATH fix
 setup/service.ts
-    (1) /snap/bin on the service PATH so snap CLIs (tailscale) resolve.
-    (2) report linger from `loginctl show-user` instead of assuming an
-    unprivileged `enable-linger` took (it fails without a polkit agent, so
-    sudo is tried too). The stale-docker-group handling this once carried is
-    upstream now.
+    /snap/bin on the service PATH so snap CLIs (tailscale) resolve. The
+    linger check (read back from `loginctl show-user`) and the stale-docker-group
+    handling this once carried are upstream now (#3798).
 src/drivers/docker-driver.ts
     when the socket exists but is forbidden, the boot banner names the docker
     group and the fix (`loginctl terminate-user`), not "ensure Docker is
@@ -206,7 +204,6 @@ src/reconcile-session.ts
     reconcile hook) if one ever exists, and must be dropped from any upstream PR
     made from this patch.
     a busy mailbox lock skips the session for one sweep instead of logging an error (mailbox-busy.ts)
-    an absolute-ceiling kill with no processing claims (an idle container) logs at info as a reap; a kill with claims open stays a warning
 src/router.ts
     agent lifecycle gate (active/paused/archived) + prime negative-lookahead
 src/session-manager.attachments.test.ts
@@ -297,8 +294,9 @@ container/agent-runner/src/cross-session-echo.test.ts
     secret intake points at the webchat Agents → Secrets UI, not the OneCLI dashboard;
     an access_restricted manage_url (an internal address) is never relayed
 .claude/skills/add-onecli/payload/container/skills/onecli-gateway/instructions.md
-    the resident note's one exception: never show an access_restricted manage_url;
-    a room admin grants access in Agents → Secrets
+    never show a credential_not_found secret_url or an access_restricted
+    manage_url (both internal addresses); a room admin grants access in
+    Agents → Secrets
 container/CLAUDE.md
     search conversations/ before saying there is no record of an earlier exchange
 container/agent-runner/src/config.ts
@@ -340,7 +338,8 @@ scripts/skill-conformance.test.ts
 src/channels/adapter.ts
     senderAgentGroupId for a2a loop-back attribution
 src/channels/channel-registry.ts
-    thread the producing session/agent through the adapter
+    thread the producing session/agent through the adapter, after upstream's
+    deliveryId (the seam's deliver() overload declares both)
 src/config.ts
     egress network named per install (installs sharing a daemon must not share a lockdown network); NANOCLAW_EGRESS_EXTRA_DEFAULTS for the allowlist
 src/container-config.ts
