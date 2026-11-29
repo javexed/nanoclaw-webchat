@@ -1,6 +1,6 @@
 ---
 name: add-pi-stack
-description: Install the pi coding-agent harness (@earendil-works/pi-coding-agent) as a NanoClaw agent provider wired to a LOCAL Ollama model. pi's harness is minimal by design — no 16k coding preamble, structured thinking events, one-shot JSON mode — so a small local model (8B via Ollama) sees ONLY NanoClaw's own instructions: the smallest prompt of any harness here. Use as an alternative to /add-opencode-stack when you want the leanest local harness. Tools (read, write, edit, bash, and a bundled `message` extension for delivery) are on by default; no MCP.
+description: Install the pi coding-agent harness (@earendil-works/pi-coding-agent) as a NanoClaw agent provider wired to a LOCAL Ollama model. pi's harness is minimal by design — no 16k coding preamble, structured thinking events, one-shot JSON mode — so a small local model (8B via Ollama) sees ONLY NanoClaw's own instructions: the smallest prompt of any harness here. Use as an alternative to upstream's /add-opencode on a local endpoint when you want the leanest local harness. Tools (read, write, edit, bash, and a bundled `message` extension for delivery) are on by default; no MCP.
 ---
 
 # pi + local Ollama stack

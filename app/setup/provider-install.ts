@@ -16,8 +16,8 @@ import { applyProviderSkill } from './providers/install.js';
 const INSTALL_SKILLS: Record<string, string> = {
   codex: '.claude/skills/add-codex',
   // OpenCode: upstream's add-opencode skill installs the whole provider — its
-  // payload, barrels, CLI pin and its own pinned SDK (nc:dep). add-opencode-stack
-  // only points an installed OpenCode at a local backend, and installs nothing.
+  // payload, barrels, CLI pin and its own pinned SDK (nc:dep). Webchat points it
+  // at a local backend itself when a local model is assigned.
   opencode: '.claude/skills/add-opencode',
   // The pi stack: same directive-apply shape, no SDK dep (CLI-only harness).
   pi: '.claude/skills/add-pi-stack',

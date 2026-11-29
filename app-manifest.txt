@@ -93,7 +93,6 @@ setup/provider-install.ts
 .claude/skills/add-routing
 .claude/skills/add-litellm
 .claude/skills/add-grok
-.claude/skills/add-opencode-stack
 .claude/skills/add-pi-stack
 .claude/skills/add-copilot
 src/modules/compact-window
