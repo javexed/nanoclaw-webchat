@@ -393,6 +393,10 @@ fi
 # The assumption this rests on -- that nothing imports an MCP *server* entry
 # point -- is enforced by mcp-probe.test.ts, so a future server import fails in
 # CI rather than at runtime.
+#
+# The same hook raises transitive packages that carry a published advisory to
+# their fixed release (PIN). Drop an entry once the packages that depend on it
+# require the fixed version themselves.
 if [ -e .pnpmfile.cjs ] && ! grep -q "nanoclaw-webchat: strip MCP server deps" .pnpmfile.cjs 2>/dev/null; then
   say "WARNING: .pnpmfile.cjs already exists and is not ours - leaving it alone."
   say "         The unused Hono server stack will remain installed."
@@ -400,9 +404,13 @@ else
   cat > .pnpmfile.cjs <<'PNPMFILE'
 // nanoclaw-webchat: strip MCP server deps (managed by install.sh - see notes there)
 const STRIP = ['hono', '@hono/node-server'];
+const PIN = { 'cross-spawn': '7.1.2' };
 function readPackage(pkg) {
   if (pkg.name === '@modelcontextprotocol/sdk' && pkg.dependencies) {
     for (const dep of STRIP) delete pkg.dependencies[dep];
+  }
+  for (const [dep, version] of Object.entries(PIN)) {
+    if (pkg.dependencies && pkg.dependencies[dep]) pkg.dependencies[dep] = version;
   }
   return pkg;
 }
@@ -411,8 +419,27 @@ PNPMFILE
 fi
 
 say "Installing webchat dependencies"
-pnpm add ws@8.21.1 busboy@1.6.0 web-push@3.6.7 undici@7.30.2 @modelcontextprotocol/sdk@1.32.2 ssh2@1.17.0
+pnpm add ws@8.23.1 busboy@1.6.0 web-push@3.6.7 undici@7.30.2 @modelcontextprotocol/sdk@1.32.2 ssh2@1.17.0
 pnpm add -D @types/ws@8.18.1 @types/busboy@1.5.4 @types/web-push@3.6.4 @types/ssh2@1.15.5
+
+# The agent container gets the same advisory pins, as bun overrides. The image
+# installs with --frozen-lockfile, so the override and the refreshed lockfile
+# must land together: both or neither. bun is only needed on the host for this
+# step, so without it the container keeps the base's versions and says so.
+CONTAINER_PINS='{"cross-spawn":"7.1.2"}'
+if command -v bun >/dev/null 2>&1; then
+  say "Pinning advisory fixes in the agent container"
+  node -e '
+    const fs = require("fs"), f = "container/agent-runner/package.json";
+    const p = JSON.parse(fs.readFileSync(f, "utf8"));
+    p.overrides = { ...(p.overrides || {}), ...JSON.parse(process.argv[1]) };
+    fs.writeFileSync(f, JSON.stringify(p, null, 2) + "\n");
+  ' "$CONTAINER_PINS"
+  (cd container/agent-runner && bun install --lockfile-only --silent) \
+    || { echo "ERROR: could not refresh container/agent-runner/bun.lock for the pinned versions." >&2; exit 1; }
+else
+  say "bun not found - the agent container keeps the base's versions of: $CONTAINER_PINS"
+fi
 
 if [ "${SKIP_SQLITE_VERIFY:-0}" != "1" ]; then
   say "Verifying better-sqlite3 native binding"
