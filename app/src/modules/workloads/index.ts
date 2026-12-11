@@ -17,6 +17,7 @@ import { tickCloudflare } from './cloudflare/index.js';
 import { tickPorts } from './port/index.js';
 import { tickTailnet } from './tailnet/index.js';
 import { pruneRoutes } from './publish.js';
+import { removeLeftCopies, scalingSweep } from './move.js';
 import { reconcileWorkloads } from './reconcile.js';
 import { sleepSweep, wakeOnUse, wakeWorkload } from './sleep.js';
 import { workloadsSwitchedOn } from './settings.js';
@@ -78,6 +79,20 @@ whenLinked(async (machineId) => {
   if (!workloadsSwitchedOn() || !(await workloadsReady())) return;
   await askWorkerProbe(machineId).catch((err) =>
     log.warn('Worker isolation check could not be asked for', { machineId, err: String(err).slice(0, 300) }),
+  );
+});
+
+// Automatic moves (move.ts): every minute for lost workers, hourly for rebalancing.
+registerModuleSweep('workloads-moves', async () => {
+  if (!workloadsSwitchedOn() || !(await workloadsReady())) return;
+  await scalingSweep();
+});
+
+// A worker that links again: copies of stacks that moved away meanwhile go.
+whenLinked(async (machineId) => {
+  if (!workloadsSwitchedOn() || !(await workloadsReady())) return;
+  await removeLeftCopies(machineId).catch((err) =>
+    log.warn('Old workload copies not removed', { machineId, err: String(err).slice(0, 300) }),
   );
 });
 

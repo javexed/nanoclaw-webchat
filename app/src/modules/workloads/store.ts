@@ -45,6 +45,14 @@ export interface Workload {
   expiresAt: number | null;
   /** The expiry its agent was last reminded of (reconcile.ts); a new expiry re-arms the reminder. */
   expiryNoticeFor: number | null;
+  /** When it last moved to another node (move.ts); a stack with data moves at most once a day. */
+  movedAt: number | null;
+  /** Since when its worker stopped answering (move.ts); null while it answers. */
+  lostAt: number | null;
+  /** When an owner was asked to restore it elsewhere from its last backup (move.ts). */
+  restoreAskedAt: number | null;
+  /** Workers that may still hold an old copy (moved away while unreachable); removed when they link again. */
+  leftOn: string[];
   createdBy: string | null;
   createdAt: number;
   updatedAt: number;
@@ -70,6 +78,10 @@ interface Row {
   last_error: string | null;
   expires_at: number | null;
   expiry_notice_for?: number | null;
+  moved_at?: number | null;
+  lost_at?: number | null;
+  restore_asked_at?: number | null;
+  left_on?: string | null;
   created_by: string | null;
   created_at: number;
   updated_at: number;
@@ -95,6 +107,10 @@ const toWorkload = (r: Row): Workload => ({
   lastError: r.last_error,
   expiresAt: r.expires_at,
   expiryNoticeFor: r.expiry_notice_for ?? null,
+  movedAt: r.moved_at ?? null,
+  lostAt: r.lost_at ?? null,
+  restoreAskedAt: r.restore_asked_at ?? null,
+  leftOn: r.left_on ? (JSON.parse(r.left_on) as string[]) : [],
   createdBy: r.created_by,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -181,6 +197,10 @@ export async function updateWorkload(
       | 'placementReason'
       | 'sleepAfterH'
       | 'asleepAt'
+      | 'movedAt'
+      | 'lostAt'
+      | 'restoreAskedAt'
+      | 'leftOn'
     >
   >,
   now = Date.now(),
@@ -209,6 +229,10 @@ export async function updateWorkload(
   if ('placementReason' in patch) put('placement_reason', patch.placementReason);
   if ('sleepAfterH' in patch) put('sleep_after_h', patch.sleepAfterH);
   if ('asleepAt' in patch) put('asleep_at', patch.asleepAt);
+  if ('movedAt' in patch) put('moved_at', patch.movedAt);
+  if ('lostAt' in patch) put('lost_at', patch.lostAt);
+  if ('restoreAskedAt' in patch) put('restore_asked_at', patch.restoreAskedAt);
+  if (patch.leftOn !== undefined) put('left_on', patch.leftOn.length ? JSON.stringify(patch.leftOn) : null);
   put('updated_at', now);
   args.push(id);
   await getDb().run(`UPDATE workloads SET ${sets.join(', ')} WHERE id = ?`, ...args);
