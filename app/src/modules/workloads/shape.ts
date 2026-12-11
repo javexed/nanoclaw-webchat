@@ -9,8 +9,13 @@
  * upstream changes nothing here until the next card. A service's runtime
  * egress (x-nanoclaw-egress) is part of its line too, so a host added or
  * removed needs a new card; at runtime the proxy reads the approved list.
+ *
+ * A stack holding secrets (secrets.ts) is pinned whole: each service's full
+ * spec (command, entrypoint, environment, healthcheck…) and every file of each
+ * build folder, so the agent cannot change what runs to print them.
  */
 import { createHash } from 'crypto';
+import fs from 'fs';
 import path from 'path';
 
 import { quoteForCard } from '../../card-text.js';
@@ -32,6 +37,10 @@ export interface ServiceShape {
   args?: string;
   /** The hosts it may call at runtime (x-nanoclaw-egress, normalized); absent: none. */
   egress?: string[];
+  /** Pinned whole (a stack holding secrets): sha256 of the service without its build. */
+  spec?: string;
+  /** Pinned whole, a build: the build folder's digest (contextDigest). */
+  files?: string;
 }
 
 export interface StackShape {
@@ -70,6 +79,81 @@ export const dockerfileOf = (b: Record<string, unknown>): string => String(b.doc
 const buildOf = (svc: Record<string, unknown>): Record<string, unknown> =>
   typeof svc.build === 'string' ? { context: svc.build } : (svc.build as Record<string, unknown>);
 
+/** JSON with keys sorted at every level, so the same spec always hashes the same. Pure. */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object')
+    return `{${Object.keys(v as object)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`)
+      .join(',')}}`;
+  return JSON.stringify(v) ?? 'null';
+}
+
+/** A service's whole spec but its build, hashed: what a stack holding secrets pins. Pure. */
+export function serviceSpec(svc: Record<string, unknown>): string {
+  const { build: _b, ...rest } = svc;
+  return sha(stableJson(rest)).slice(0, 32);
+}
+
+const CONTEXT_MAX_FILES = 50_000;
+const CONTEXT_MAX_BYTES = 512 * 1024 * 1024;
+
+/**
+ * One hash over a build folder's names, links and file contents, read without
+ * following links. A folder outside `dir`, or too large to read, gives a value
+ * that never matches, so each build of it needs a card. `.git` is skipped.
+ */
+export function contextDigest(dir: string, ctx: string): string {
+  const base = path.resolve(dir);
+  const root = path.resolve(dir, ctx);
+  if (root !== base && !root.startsWith(base + path.sep)) return `outside (${Date.now()})`;
+  const h = createHash('sha256');
+  let files = 0;
+  let bytes = 0;
+  const walk = (abs: string, rel: string): boolean => {
+    let names: string[];
+    try {
+      names = fs.readdirSync(abs).sort();
+    } catch {
+      return true;
+    }
+    for (const n of names) {
+      if (rel === '' && n === '.git') continue;
+      const a = path.join(abs, n);
+      const r = rel ? `${rel}/${n}` : n;
+      let st: fs.Stats;
+      try {
+        st = fs.lstatSync(a);
+      } catch {
+        continue;
+      }
+      if (++files > CONTEXT_MAX_FILES) return false;
+      if (st.isSymbolicLink()) {
+        let to = '?';
+        try {
+          to = fs.readlinkSync(a);
+        } catch {
+          // Unreadable: hashed as '?'.
+        }
+        h.update(`L ${r} ${to}\n`);
+      } else if (st.isDirectory()) {
+        h.update(`D ${r}\n`);
+        if (!walk(a, r)) return false;
+      } else if (st.isFile()) {
+        bytes += st.size;
+        if (bytes > CONTEXT_MAX_BYTES) return false;
+        h.update(`F ${r} ${st.mode & 0o111 ? 'x' : '-'} ${st.size}\n`);
+        h.update(fs.readFileSync(a));
+      }
+    }
+    return true;
+  };
+  // Not a folder at all: a value that never matches, like one too large.
+  if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return `missing (${Date.now()})`;
+  return walk(root, '') ? h.digest('hex').slice(0, 32) : `too large (${Date.now()})`;
+}
+
 /** The FROM lines of a Dockerfile, for the card. Pure. */
 export function fromLines(text: string): string[] {
   return text
@@ -83,12 +167,15 @@ export function fromLines(text: string): string[] {
  * The shape of a checked stack. `resolve` gives an image reference's digest
  * (docker.ts resolveDigest); a service whose reference is unchanged since
  * `approved` keeps its approved digest without asking the registry.
+ * `pinAll` (a stack holding secrets) adds each service's spec and each build
+ * folder's digest.
  */
 export async function stackShape(
   dir: string,
   stack: CheckedStack,
   resolve: (ref: string) => Promise<string>,
   approved: Approved | null = null,
+  opts: { pinAll?: boolean } = {},
 ): Promise<StackShape> {
   const services: Record<string, ServiceShape> = {};
   const lines: string[] = [];
@@ -102,11 +189,13 @@ export async function stackShape(
     const egressLine = egress.length ? `, egress ${egress.join(',')}` : '';
     const egressText = egress.length ? `; may call ${egress.map((e) => quoteForCard(e)).join(', ')}` : '';
     const egressField = egress.length ? { egress } : {};
+    const spec = opts.pinAll ? serviceSpec(svc) : undefined;
+    const specLine = spec ? `, spec ${spec}` : '';
     if (svc.build === undefined) {
       const ref = String(svc.image);
       const before = approved?.services[name];
       const digest = before?.ref === ref && before.digest ? before.digest : await resolve(ref);
-      const line = `${name}: image ${ref} ${digest}${capLine}${egressLine}`;
+      const line = `${name}: image ${ref} ${digest}${capLine}${egressLine}${specLine}`;
       lines.push(line);
       services[name] = {
         line,
@@ -114,6 +203,7 @@ export async function stackShape(
         ref,
         digest,
         ...egressField,
+        ...(spec ? { spec } : {}),
       };
       continue;
     }
@@ -127,7 +217,8 @@ export async function stackShape(
     const args = hashArgs(b.args);
     const argNames = normalizeArgs(b.args).map((a) => a.slice(0, a.indexOf('=')));
     const target = b.target ? ` target ${String(b.target)}` : '';
-    const line = `${name}: build ${ctx}${target}, Dockerfile ${dockerfile}, args ${args}${capLine}${egressLine}`;
+    const files = opts.pinAll ? contextDigest(dir, ctx) : undefined;
+    const line = `${name}: build ${ctx}${target}, Dockerfile ${dockerfile}, args ${args}${capLine}${egressLine}${specLine}${files ? `, files ${files}` : ''}`;
     lines.push(line);
     const froms = fromLines(text);
     services[name] = {
@@ -144,6 +235,8 @@ export async function stackShape(
       dockerfile,
       args,
       ...egressField,
+      ...(spec ? { spec } : {}),
+      ...(files ? { files } : {}),
     };
   }
   return { services, lines, hash: sha(lines.join('\n')).slice(0, 32) };

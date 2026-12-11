@@ -142,6 +142,21 @@ describe('the override', () => {
     expect(env.no_proxy).toBe(env.NO_PROXY);
   });
 
+  it('gives a service its secrets, with the proxy settings winning over a same-named one', () => {
+    const o = buildOverride(['web', 'api'], {
+      project: 'p',
+      network: 'n',
+      slice: 's',
+      labels: {},
+      addresses: { web: '198.18.3.10', api: '198.18.3.11' },
+      egress: { gateway: '198.18.3.1', port: 8472, subnet: '198.18.3.0/24', services: ['api'] },
+      secrets: { web: { API_KEY: 'k1' }, api: { API_KEY: 'k2', HTTPS_PROXY: 'http://elsewhere' } },
+    }) as { services: Record<string, { environment?: Record<string, string> }> };
+    expect(o.services.web.environment).toEqual({ API_KEY: 'k1' });
+    expect(o.services.api.environment!.API_KEY).toBe('k2');
+    expect(o.services.api.environment!.HTTPS_PROXY).toBe('http://workload:workload@198.18.3.1:8472');
+  });
+
   it('never writes the declaration into the file Compose runs', () => {
     const w = {
       id: `test-${process.pid}-${Date.now()}-egress`,

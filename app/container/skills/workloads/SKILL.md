@@ -148,7 +148,8 @@ card shows them too):
 - `include`, `extends`, `env_file` and `configs` read files from your
   workspace only (configs that come from an environment variable are
   refused). `secrets` are refused: their values would be stored with the
-  stack, so a workload gets test values, never real ones.
+  stack, so a workload gets test values, never real ones. For real keys,
+  see Workload secrets below.
 - `ports` become `expose` (nothing is published on the host); `networks`,
   `links` and `container_name` are dropped, and those names still reach the
   service; services with `profiles` are left out, as Compose does.
@@ -217,6 +218,23 @@ services:
 
 **Never** give a person a `198.18.…` address or a port as a link; those work
 only from your own container. To let people open an app, publish it (below).
+
+## Workload secrets
+
+For an app that holds its own keys (an API key, a database password):
+
+- An owner sets them on the host; the stack's containers get them as
+  environment variables. They are never in your workspace.
+- `ncl workloads secrets --name myapp` lists their **names** (never
+  values). Configure the app to read those variables.
+- Never put a real key in a Compose file, `.env` or the workspace. Ask an
+  owner to add it as a workload secret, naming the variable and the service.
+- While a workload has secrets, everything that runs is pinned: each
+  service's command, environment and the rest, and every file it is built
+  from. Any change, and a secret added after the last approval, needs `up`
+  (an owner's card). `exec` into it is for owners only, and `logs` show
+  the values masked.
+- Such a stack runs on central only.
 
 ## Publishing an app to people
 

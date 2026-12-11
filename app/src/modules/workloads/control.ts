@@ -54,15 +54,18 @@ import {
 } from './egress.js';
 import { requireWorkloads } from './preflight.js';
 import { confinedBuildsOn } from './settings.js';
+import { deleteAllSecrets, hasSecrets } from './secrets.js';
 import { registerDeployBusy, wakeWorkload } from './sleep.js';
 import { translateCompose } from './translate.js';
 import {
   approvedEgress,
+  contextDigest,
   decodeApproved,
   dockerfileOf,
   encodeApproved,
   hashArgs,
   hashText,
+  serviceSpec,
   stackShape,
   type Approved,
   type StackShape,
@@ -220,7 +223,8 @@ export async function checkWorkload(
     );
     if (full) throw new Error(full);
   }
-  const shape = await stackShape(dir, r.stack, resolver, approved);
+  // A stack holding secrets is pinned whole (shape.ts): its services' specs and build files.
+  const shape = await stackShape(dir, r.stack, resolver, approved, { pinAll: !!existing && hasSecrets(existing.id) });
   // The pin covers what runs: the translated file, so an included file or .env changed later needs a new card.
   return {
     text,
@@ -306,6 +310,9 @@ async function buildService(
     throw new Error(`${name}: the Dockerfile changed since the approval: run \`ncl workloads up\` for a new card`);
   if (hashArgs(b.args) !== want.args)
     throw new Error(`${name}: the build args changed since the approval: run \`ncl workloads up\` for a new card`);
+  // A stack holding secrets: every file built from must be the approved ones, checked in the copy.
+  if (want.files && contextDigest(context, '.') !== want.files)
+    throw new Error(`${name}: its build files changed since the approval: run \`ncl workloads up\` for a new card`);
   await buildImage(
     builder,
     { context, dockerfile: dfRel, target: b.target ? String(b.target) : undefined, args: b.args },
@@ -391,6 +398,7 @@ async function deployOnce(w: Workload, agentGroupId: string): Promise<Workload> 
     if (refused) throw new Error(`${w.name} runs on a worker, and ${refused}; ask an owner`);
     await sizeWorkerSlice(w.node, availableOn(m));
   }
+  if (hasSecrets(w.id)) secretsRefusal(w, approved);
   // Checked again from the approved record: the switch may be off since the card, and a worker has no proxy.
   const egressPort = Object.keys(approvedEgress(approved)).length ? requireWorkloadEgress() : null;
   if (egressPort !== null && remote)
@@ -460,6 +468,24 @@ async function deployOnce(w: Workload, agentGroupId: string): Promise<Workload> 
 }
 
 /**
+ * A stack holding secrets runs only what an owner approved with them: each
+ * service's spec and each build's files pinned (shape.ts), and on central
+ * only (a worker gets no secrets). Throws why not. A secret set after the
+ * approval leaves the pins missing, so the next deploy needs a new card.
+ */
+export function secretsRefusal(w: Workload, approved: Approved): void {
+  if (w.node !== LOCAL_NODE)
+    throw new Error(`${w.name} has secrets, which run on central only, and it runs on a worker; ask an owner`);
+  for (const [name, svc] of Object.entries(w.stack.compose.services)) {
+    const want = approved.services[name];
+    if (!want?.spec || want.spec !== serviceSpec(svc) || (svc.build !== undefined && !want.files))
+      throw new Error(
+        `${w.name} has secrets, and ${name} is not what was approved with them: run \`ncl workloads up\` for a new card`,
+      );
+  }
+}
+
+/**
  * First deploy, or a different shape or a bigger size: held for an owner's
  * card by the CLI, whose precheck pinned `approved`. Records the approval.
  * From the host (an operator) there is no card and no pin.
@@ -524,7 +550,7 @@ async function redeployWorkloadNow(agentGroupId: string, name: string, file: str
   const { text, stack, shape } = await checkWorkload(agentGroupId, name, file, approved);
   if (!approved || shape.hash !== approved.hash)
     throw new Error(
-      `the images, Dockerfiles, build args or capabilities changed since the approval: use \`ncl workloads up\` (needs an approval)`,
+      `the images, Dockerfiles, build args or capabilities${hasSecrets(existing.id) ? ' (or, as it holds secrets, its services or build files)' : ''} changed since the approval: use \`ncl workloads up\` (needs an approval)`,
     );
   if (stack.total.memoryMb > existing.approvedMemoryMb || stack.total.cpus > existing.approvedCpus)
     throw new Error(
@@ -699,6 +725,7 @@ export async function deleteWorkload(agentGroupId: string, name: string): Promis
       throw new Error(`could not remove ${name}: ${String((err as Error).message).slice(-500)}`);
     });
   await removeWorkloadFiles(w);
+  deleteAllSecrets(w.id);
   audit({ type: 'workload.delete', actor: actor(agentGroupId), effect: 'allow', detail: { workload: w.id } });
   const gone = await updateWorkload(w.id, { state: 'deleted' });
   await releaseEgress(agentGroupId);
