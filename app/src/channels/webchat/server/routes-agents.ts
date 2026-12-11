@@ -455,10 +455,10 @@ export async function rAgentPut(ctx: RouteCtx, m: RegExpMatchArray): Promise<voi
 }
 
 export async function rAgentDelete(ctx: RouteCtx, m: RegExpMatchArray): Promise<void> {
-  const { res } = ctx;
+  const { res, userId } = ctx;
   const group = await requireAgentAdmin(ctx, m);
   if (!group) return;
-  return deleteAgentHandler(res, group.id);
+  return deleteAgentHandler(res, group.id, userId);
 }
 
 // GET the rooms an agent is wired to (agent-centric mirror of
@@ -916,7 +916,7 @@ export async function rAgentSessionsGet(ctx: RouteCtx, m: RegExpMatchArray): Pro
  */
 export async function provisionWebchatAgentWithRoom(
   name: string,
-  opts: { folder?: string; instructions?: string } = {},
+  opts: { folder?: string; instructions?: string; userId?: string | null } = {},
 ): Promise<{ group: AgentGroup } | { error: string; status: number }> {
   const folder = opts.folder && /^[a-z0-9_-]+$/i.test(opts.folder) ? opts.folder : nameToFolder(name);
   if (!folder) return { error: 'Could not derive folder from name', status: 400 };
@@ -975,6 +975,12 @@ export async function provisionWebchatAgentWithRoom(
         : { error: 'Could not create agent group', status: 500 as const };
     return conflict;
   }
+  auditRoomWiring('room.wire', {
+    userId: opts.userId ?? null,
+    roomId: folder,
+    agentGroupId: group.id,
+    reason: 'agent created',
+  });
   return { group };
 }
 
@@ -1015,6 +1021,7 @@ export async function createAgentHandler(
   const provisioned = await provisionWebchatAgentWithRoom(roomName, {
     folder: typeof body.folder === 'string' ? body.folder : undefined,
     instructions: typeof body.instructions === 'string' ? body.instructions : undefined,
+    userId: creatorUserId,
   });
   if ('error' in provisioned) return json(res, provisioned.status, { error: provisioned.error });
   await grantCreatorAdmin(creatorUserId, provisioned.group.id);
@@ -1132,7 +1139,7 @@ export async function importAgentApplyHandler(req: IncomingMessage, res: ServerR
   }
 }
 
-export async function deleteAgentHandler(res: ServerResponse, id: string): Promise<void> {
+export async function deleteAgentHandler(res: ServerResponse, id: string, userId: string | null = null): Promise<void> {
   const group = await getAgentGroup(id);
   if (!group) return json(res, 404, { error: 'Agent not found' });
 
@@ -1144,6 +1151,15 @@ export async function deleteAgentHandler(res: ServerResponse, id: string): Promi
   // Draft BODY dirs live on disk keyed by draft id — capture before the tx
   // deletes the rows, remove after commit.
   const draftIds = (await listSkillDrafts()).filter((d) => d.agent_group_id === id).map((d) => d.id);
+  // Rooms it is wired to, for the room.unwire audit lines after commit.
+  const wiredRooms = (
+    (await getDb().all(
+      `SELECT mg.platform_id FROM messaging_group_agents mga
+         JOIN messaging_groups mg ON mg.id = mga.messaging_group_id
+        WHERE mga.agent_group_id = ?`,
+      id,
+    )) as { platform_id: string }[]
+  ).map((r) => r.platform_id);
 
   try {
     await getDb().transaction(async () => {
@@ -1192,6 +1208,9 @@ export async function deleteAgentHandler(res: ServerResponse, id: string): Promi
     return json(res, 500, { error: 'Failed to delete agent', message });
   }
 
+  for (const roomId of wiredRooms) {
+    auditRoomWiring('room.unwire', { userId, roomId, agentGroupId: id, reason: 'agent deleted' });
+  }
   void teardownSessionResources(await sessions, `webchat agent ${id} deleted`);
 
   for (const draftId of draftIds) {
