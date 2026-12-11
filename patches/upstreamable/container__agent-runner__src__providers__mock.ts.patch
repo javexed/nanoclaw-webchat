@@ -1,8 +1,8 @@
 diff --git a/container/agent-runner/src/providers/mock.ts b/container/agent-runner/src/providers/mock.ts
-index 562f1fbb..c222fd9e 100644
+index 562f1fbb..7703df1a 100644
 --- a/container/agent-runner/src/providers/mock.ts
 +++ b/container/agent-runner/src/providers/mock.ts
-@@ -10,13 +10,35 @@ import type { AgentProvider, AgentQuery, ProviderEvent, ProviderOptions, QueryIn
+@@ -10,13 +10,39 @@ import type { AgentProvider, AgentQuery, ProviderEvent, ProviderOptions, QueryIn
   * registerProviderContract, the same two-step path every provider uses; this
   * module does not import it.
   */
@@ -15,6 +15,9 @@ index 562f1fbb..c222fd9e 100644
 + *    empty) text, then END the turn (mirrors the real SDK closing after its
 + *    result). `null`/empty drives the empty-turn safety net.
 + *  - `{ error: {...} }` — emit a terminal error event instead of a result.
++ *  - `{ errorResult: string, thenThrow? }` — end the turn on a failed RESULT
++ *    carrying that error (the shape the Claude SDK uses for "No conversation
++ *    found"); `thenThrow` also throws after it, as the SDK does.
 + *  - `{ throw: string }` — throw mid-stream (the SDK-died case).
 + *  - `{ silent: true }` — emit no result/error at all (pure silence).
 + */
@@ -22,6 +25,7 @@ index 562f1fbb..c222fd9e 100644
 +  | string
 +  | { result: string | null }
 +  | { error: { message: string; retryable?: boolean; classification?: string } }
++  | { errorResult: string; thenThrow?: boolean }
 +  | { throw: string }
 +  | { silent: true };
 +
@@ -40,7 +44,7 @@ index 562f1fbb..c222fd9e 100644
      /**
       * Optional mid-turn text segments: returns the `text` events to emit
       * before the result for a given prompt (mirrors SDK assistant messages
-@@ -30,8 +52,11 @@ export class MockProvider implements AgentProvider {
+@@ -30,8 +56,11 @@ export class MockProvider implements AgentProvider {
  
    registerMemorySessionHook(_hook: MemorySessionHookRegistration): void {}
  
@@ -54,7 +58,7 @@ index 562f1fbb..c222fd9e 100644
    }
  
    query(input: QueryInput): AgentQuery {
-@@ -44,14 +69,43 @@ export class MockProvider implements AgentProvider {
+@@ -44,14 +73,48 @@ export class MockProvider implements AgentProvider {
      // Mid-turn text segments (if configured) followed by the turn's result —
      // mirrors the SDK's assistant-message → result ordering. The result text
      // itself streams as the LAST text event first: the real SDK's result only
@@ -90,6 +94,11 @@ index 562f1fbb..c222fd9e 100644
 +        };
 +        return true;
 +      }
++      if ('errorResult' in resp) {
++        yield { type: 'result', text: null, isError: true, error: resp.errorResult };
++        if (resp.thenThrow) throw new Error(`Claude Code returned an error result: ${resp.errorResult}`);
++        return true;
++      }
 +      if ('silent' in resp) {
 +        // Pure silence — no result, no error. The turn is over.
 +        return true;
@@ -103,7 +112,7 @@ index 562f1fbb..c222fd9e 100644
      }
  
      const events: AsyncIterable<ProviderEvent> = {
-@@ -61,13 +115,13 @@ export class MockProvider implements AgentProvider {
+@@ -61,13 +124,13 @@ export class MockProvider implements AgentProvider {
  
          // Process initial prompt
          yield { type: 'activity' };
@@ -119,7 +128,7 @@ index 562f1fbb..c222fd9e 100644
              continue;
            }
            // Wait for push() or end()
-@@ -80,7 +134,7 @@ export class MockProvider implements AgentProvider {
+@@ -80,7 +143,7 @@ export class MockProvider implements AgentProvider {
          // Drain remaining
          while (pending.length > 0) {
            const msg = pending.shift()!;

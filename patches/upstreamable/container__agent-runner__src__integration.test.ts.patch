@@ -1,5 +1,5 @@
 diff --git a/container/agent-runner/src/integration.test.ts b/container/agent-runner/src/integration.test.ts
-index 88ae479a..dbba050c 100644
+index 88ae479a..9b74cfbe 100644
 --- a/container/agent-runner/src/integration.test.ts
 +++ b/container/agent-runner/src/integration.test.ts
 @@ -236,17 +236,56 @@ describe('poll loop integration', () => {
@@ -81,7 +81,21 @@ index 88ae479a..dbba050c 100644
        providerName: 'mock',
        cwd: '/tmp',
        signal,
-@@ -690,3 +734,29 @@ class BlockingProvider {
+@@ -653,6 +697,8 @@ class BlockingProvider {
+   queries = 0;
+   aborts = 0;
+   ends = 0;
++  /** Throw from the stream once aborted, as some providers do. */
++  throwOnAbort = false;
+ 
+   isSessionInvalid(): boolean {
+     return false;
+@@ -686,7 +732,58 @@ class BlockingProvider {
+           });
+           wake = null;
+         }
++        if (aborted && owner.throwOnAbort) throw new Error('The operation was aborted');
+       })(),
      };
    }
  }
@@ -108,6 +122,30 @@ index 88ae479a..dbba050c 100644
 +    const texts = getUndeliveredMessages().map((m) => JSON.parse(m.content).text);
 +    expect(texts).toContain('Stopped.');
 +    expect(texts.some((t: string) => /configuration problem/.test(t))).toBe(false);
++    await loopPromise.catch(() => {});
++  }, 30000);
++
++  it('still answers "Stopped." when the provider throws on the abort', async () => {
++    insertMessage('m-stop-throw', { sender: 'Alice', text: 'long running request' }, { platformId: 'chan-1', channelType: 'discord' });
++    const provider = new BlockingProvider();
++    provider.throwOnAbort = true;
++    const controller = new AbortController();
++    const loopPromise = runPollLoopWithTimeout(provider as unknown as MockProvider, controller.signal, 20000);
++
++    await waitFor(() => provider.queries === 1, 15000);
++    getInboundDb()
++      .prepare(
++        `INSERT INTO messages_in (id, kind, timestamp, status, platform_id, channel_type, thread_id, content, trigger)
++         VALUES ('interrupt-2', 'interrupt', datetime('now'), 'pending', 'chan-1', 'discord', NULL, '{"reason":"user-stop"}', 0)`,
++      )
++      .run();
++
++    await waitFor(() => getUndeliveredMessages().some((m) => JSON.parse(m.content).text === 'Stopped.'), 15000);
++    controller.abort();
++
++    const texts = getUndeliveredMessages().map((m) => JSON.parse(m.content).text);
++    expect(texts).toContain('Stopped.');
++    expect(texts.some((t: string) => /went wrong|did not finish|configuration problem/.test(t))).toBe(false);
 +    await loopPromise.catch(() => {});
 +  }, 30000);
 +});
