@@ -174,9 +174,11 @@ src/host-sweep-grace.test.ts
 src/host-sweep.ts
     bloated-continuation self-heal + sweep hygiene
 src/modules/agent-to-agent/agent-route.test.ts
-    reproduction test for the a2a self-loop
+    reproduction test for the a2a self-loop; per-person session routing coverage
 src/modules/agent-to-agent/agent-route.ts
-    a2a self-loop guard (an error reply routed back to its own session floods the room)
+    a2a self-loop guard (an error reply routed back to its own session floods the room);
+    where sessions belong to people (an a2a session ownership is registered), the
+    target session is chosen by owned-route.ts so a message stays with its person
 src/modules/agent-to-agent/message-gate.test.ts
     self-loop guard coverage
 src/modules/approvals/response-handler.test.ts
@@ -205,7 +207,8 @@ src/reconcile-session.ts
     made from this patch.
     a busy mailbox lock skips the session for one sweep instead of logging an error (mailbox-busy.ts)
 src/router.ts
-    agent lifecycle gate (active/paused/archived) + prime negative-lookahead
+    agent lifecycle gate (active/paused/archived) + prime negative-lookahead;
+    the seam's turn-gate call also passes `wake` (see src/seam/session-hooks.ts)
 src/session-manager.attachments.test.ts
     coverage: hostPath attachments (large uploads staged by the adapter) reach
     the container inbox instead of being skipped silently
@@ -214,8 +217,17 @@ src/session-manager.ts
 src/templates/create-agent.test.ts
     test timeout for slow CI runners
 
-## PRODUCT — shrink via seam registries (55)
+## PRODUCT — shrink via seam registries (57)
 
+src/seam/session-hooks.ts
+    two additions to the seam's session hooks: turn gates are told whether the
+    delivery wakes the agent (`wake`; false = context only), so a gate may let
+    context through; and an optional session catch-up hook, run before a wake
+    turn the router writes itself, so a module can first add context rows the
+    session missed. Belongs in the seam; carried here until it moves.
+src/seam/routing-hooks.ts
+    vetoTurn passes `wake` to the gates, and reKeyedTurn runs the catch-up
+    hooks for a wake turn that is not re-keyed. Same seam move as above.
 src/providers/provider-container-registry.ts
     lacksMcpTools capability. NEGATIVE polarity on purpose: this registry is
     sparse (a provider with no host-side container needs never registers, and
