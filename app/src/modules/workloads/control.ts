@@ -373,10 +373,22 @@ export async function oneDeployAtATime<T>(agentGroupId: string, name: string, ru
   }
 }
 
-async function deploy(w: Workload, agentGroupId: string): Promise<Workload> {
+/**
+ * `move` (move.ts): the stack comes up on a node it did not run on, so
+ * nothing is serving meanwhile, and a failure is recorded as one (the move
+ * puts it back). `restore`: the containers are created, the backup's volumes
+ * put in, and only then started. `start` false leaves it stopped.
+ */
+export interface DeployOpts {
+  move?: boolean;
+  restore?: string;
+  start?: boolean;
+}
+
+async function deploy(w: Workload, agentGroupId: string, opts: DeployOpts = {}): Promise<Workload> {
   inFlight.add(w.id);
   try {
-    return await deployOnce(w, agentGroupId);
+    return await deployOnce(w, agentGroupId, opts);
   } finally {
     inFlight.delete(w.id);
     markServingWhileDeploying(w.id, false);
@@ -385,7 +397,8 @@ async function deploy(w: Workload, agentGroupId: string): Promise<Workload> {
   }
 }
 
-async function deployOnce(w: Workload, agentGroupId: string): Promise<Workload> {
+async function deployOnce(w: Workload, agentGroupId: string, opts: DeployOpts = {}): Promise<Workload> {
+  const start = opts.start !== false;
   requireWorkloads();
   const approved = decodeApproved(w.approvedShape);
   if (!approved) throw new Error(`${w.name} has no approval on record: run \`ncl workloads up\``);
@@ -418,7 +431,7 @@ async function deployOnce(w: Workload, agentGroupId: string): Promise<Workload> 
   );
   // A running stack keeps serving while the new version builds: its containers
   // answer until `compose up` swaps them, and a build that fails leaves them be.
-  const wasRunning = w.state === 'running';
+  const wasRunning = w.state === 'running' && !opts.move;
   let swapping = false;
   markServingWhileDeploying(w.id, wasRunning);
   w = await updateWorkload(w.id, { addresses, state: 'deploying', lastError: null, asleepAt: null });
@@ -443,7 +456,12 @@ async function deployOnce(w: Workload, agentGroupId: string): Promise<Workload> 
       await refuseReservedImageLabels(Object.values(images));
     }
     swapping = true;
-    await compose(w, ['up', '-d', '--remove-orphans', '--no-build', '--pull', 'never'], 600_000);
+    const up = (mode: string) => ['up', mode, '--remove-orphans', '--no-build', '--pull', 'never'];
+    if (opts.restore) {
+      await compose(w, up('--no-start'), 600_000);
+      await restoreVolumes(w, opts.restore);
+      if (start) await compose(w, ['start'], 300_000);
+    } else await compose(w, up(start ? '-d' : '--no-start'), 600_000);
     await pruneOldImages(w);
   } catch (err) {
     audit({ type: 'workload.deploy', actor: actor(agentGroupId), effect: 'failed', detail: { workload: w.id } });
@@ -462,9 +480,42 @@ async function deployOnce(w: Workload, agentGroupId: string): Promise<Workload> 
     type: 'workload.deploy',
     actor: actor(agentGroupId),
     effect: 'allow',
-    detail: { workload: w.id, memoryMb: w.memoryMb, shape: approved.hash, node: w.node },
+    detail: {
+      workload: w.id,
+      memoryMb: w.memoryMb,
+      shape: approved.hash,
+      node: w.node,
+      ...(opts.restore ? { restored: opts.restore } : {}),
+    },
   });
-  return updateWorkload(w.id, { state: 'running' });
+  return updateWorkload(w.id, { state: start ? 'running' : 'stopped' });
+}
+
+/** For moves (move.ts): bring a stack up on the node already recorded for it, from a backup when given. */
+export const deployOnNode = (w: Workload, opts: Omit<DeployOpts, 'move'> = {}): Promise<Workload> =>
+  oneDeployAtATime(w.agentGroupId, w.name, () => deploy(w, w.agentGroupId, { ...opts, move: true }));
+
+/**
+ * Would a deploy of the stack on record build what was approved? Each build's
+ * Dockerfile and args, and with secrets its files, as the agent's folder has
+ * them now. A move checks this first, so it never rebuilds something new.
+ */
+export async function buildsStillApproved(w: Workload): Promise<boolean> {
+  const approved = decodeApproved(w.approvedShape);
+  if (!approved) return false;
+  const dir = await groupDir(w.agentGroupId);
+  for (const [name, svc] of Object.entries(w.stack.compose.services)) {
+    if (svc.build === undefined) continue;
+    const b = typeof svc.build === 'string' ? { context: svc.build } : (svc.build as Record<string, unknown>);
+    const want = approved.services[name];
+    const ctx = String(b.context ?? '.');
+    const df = path.join(ctx, dockerfileOf(b));
+    const text = isPlainFile(dir, df) ? readNoFollow(dir, df) : null;
+    if (!want?.dockerfile || text === null || hashText(text) !== want.dockerfile) return false;
+    if (hashArgs(b.args) !== want.args) return false;
+    if (want.files && contextDigest(dir, ctx) !== want.files) return false;
+  }
+  return true;
 }
 
 /**

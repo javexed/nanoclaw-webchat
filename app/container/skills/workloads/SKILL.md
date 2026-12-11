@@ -216,6 +216,9 @@ services:
 - `ncl workloads status --name <name>` shows what each service may call and
   what it was refused lately.
 
+NanoClaw may move your stacks between machines (a busy or lost worker);
+you get a `[System]` note saying where. Addresses stay the same.
+
 **Never** give a person a `198.18.…` address or a port as a link; those work
 only from your own container. To let people open an app, publish it (below).
 

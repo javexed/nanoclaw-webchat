@@ -803,6 +803,7 @@ address or to port 11434 is refused with a 503.
 | `NANOCLAW_WORKLOAD_CLOUDFLARE_IMAGE` | pinned cloudflared | A mirror for the connector image; must name a digest. |
 | `NANOCLAW_WORKLOAD_PORTS` | off | The tailnet ports route's ports, e.g. `9001-9010` (see 7). |
 | `NANOCLAW_WORKLOAD_EGRESS_PORT` | off | Runtime egress's port on each agent network's gateway (see [Runtime egress](#runtime-egress-optional)); the host rules need `--stack-egress-port` with the same port. |
+| `NANOCLAW_WORKLOAD_AUTOMOVE` | off | `1` turns on hourly rebalancing and consolidation across workers ([scaling.md](scaling.md#automatic-moves)); a lost worker's stacks are handled either way. |
 
 ## What NanoClaw enforces
 

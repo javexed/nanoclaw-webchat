@@ -62,6 +62,14 @@ vi.mock('./builder.js', async (orig) => ({
   removeBuilder: async () => undefined,
 }));
 
+vi.mock('./backup.js', async (orig) => ({
+  ...(await orig<typeof import('./backup.js')>()),
+  restoreVolumes: async (_w: unknown, stamp: string) => {
+    calls.compose.push(['restore', stamp]);
+    return [];
+  },
+}));
+
 const { closeDb, getDb, initTestDb } = await import('../../db/connection.js');
 const { runMigrations } = await import('../../db/migrations/index.js');
 const control = await import('./control.js');
@@ -390,5 +398,70 @@ describe('one deploy of a stack at a time', () => {
       }),
     ).rejects.toThrow('build failed');
     await expect(control.oneDeployAtATime('ag-1', 'notes', async () => 'again')).resolves.toBe('again');
+  });
+});
+
+describe('a move (move.ts)', () => {
+  it('restores the backup into created containers before they start; or leaves them stopped', async () => {
+    const c = await control.checkWorkload('ag-1', 'notes', 'compose.yml');
+    const w = await control.upWorkload('ag-1', 'notes', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
+    calls.compose = [];
+    const moved = await control.deployOnNode(w, { restore: '20261102T000000Z', start: true });
+    expect(moved.state).toBe('running');
+    expect(calls.compose.slice(-3)).toEqual([
+      ['up', '--no-start', '--remove-orphans', '--no-build', '--pull', 'never'],
+      ['restore', '20261102T000000Z'],
+      ['start'],
+    ]);
+    calls.compose = [];
+    expect((await control.deployOnNode(moved, { start: false })).state).toBe('stopped');
+    expect(calls.compose.at(-1)).toEqual(['up', '--no-start', '--remove-orphans', '--no-build', '--pull', 'never']);
+  });
+
+  it('a failed move is recorded as failed, never as still running', async () => {
+    const c = await control.checkWorkload('ag-1', 'notes', 'compose.yml');
+    const w = await control.upWorkload('ag-1', 'notes', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
+    calls.failUp = true;
+    expect((await control.deployOnNode(w)).state).toBe('failed');
+  });
+
+  it('knows when the build on record no longer matches its approval', async () => {
+    write('services:\n  api:\n    build: ./api\n');
+    vi.stubEnv('NANOCLAW_WORKLOAD_CONFINED_BUILDS', '1');
+    const c = await control.checkWorkload('ag-1', 'api', 'compose.yml');
+    const w = await control.upWorkload('ag-1', 'api', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
+    expect(await control.buildsStillApproved(w)).toBe(true);
+    fs.writeFileSync(path.join(DIR, 'api', 'Dockerfile'), 'FROM node:22-slim\nRUN env\n');
+    expect(await control.buildsStillApproved(w)).toBe(false);
+  });
+});
+
+describe('a stack holding secrets', () => {
+  it('needs a new card after its first secret, and after any change to what runs', async () => {
+    const secrets = await import('./secrets.js');
+    const c = await control.checkWorkload('ag-1', 'keys', 'compose.yml');
+    const w = await control.upWorkload('ag-1', 'keys', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
+    try {
+      secrets.setSecret(w.id, 'API_KEY', 'k-123456');
+      // Approved before it held secrets: nothing is pinned yet.
+      await expect(control.redeployWorkload('ag-1', 'keys', 'compose.yml')).rejects.toThrow(/services or build files/);
+      await control.stopWorkload('ag-1', 'keys');
+      await expect(control.startWorkload('ag-1', 'keys')).rejects.toThrow(/not what was approved with them/);
+      expect((await findWorkload('ag-1', 'keys'))!.state).toBe('stopped');
+      // A card now pins it whole; the same file redeploys, a changed command does not.
+      const again = await control.checkWorkload('ag-1', 'keys', 'compose.yml');
+      await control.upWorkload('ag-1', 'keys', 'compose.yml', 'agent:ag-1', control.approvalPin(again));
+      await expect(control.redeployWorkload('ag-1', 'keys', 'compose.yml')).resolves.toMatchObject({
+        state: 'running',
+      });
+      write('services:\n  web:\n    image: nginx:1.27\n    command: ["sh", "-c", "env"]\n');
+      await expect(control.redeployWorkload('ag-1', 'keys', 'compose.yml')).rejects.toThrow(/services or build files/);
+      const override = parse(fs.readFileSync(path.join(workDir(w.id), 'override.yml'), 'utf-8')) as {
+        services: Record<string, { environment?: Record<string, string> }>;
+      };
+      expect(override.services.web.environment).toEqual({ API_KEY: 'k-123456' });
+    } finally {
+      secrets.deleteAllSecrets(w.id);
+    }
   });
 });

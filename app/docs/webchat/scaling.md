@@ -162,6 +162,32 @@ the most free memory. The card's placement line says which rule decided:
 owner): …". Turning the switch off affects only new stacks; existing ones stay
 where they are.
 
+## Automatic moves
+
+A stack stays on its node unless one of these moves it. The unit that moves is
+one agent's stacks on one node (they share a workload network), and the agent
+is told where they went; service addresses stay the same.
+
+- **A worker stops answering** (always on). Its stacks without data start
+  elsewhere at once. For a stack with data, after 15 minutes an owner gets a
+  card offering a restore on another node from its last backup (changes since
+  that backup are lost). When the worker links again, the copies of stacks
+  that left it meanwhile are removed there.
+- **Rebalancing and consolidation** (hourly, only with
+  `NANOCLAW_WORKLOAD_AUTOMOVE=1`): a worker above 85% memory for 15 minutes
+  gives up an agent's stacks to one with room; central's stacks move to a
+  worker as soon as one has room; and the least-loaded worker is emptied onto
+  the others when everything on it fits there, then logged as idle.
+
+Targets are the workers placement would use (switched on, linked, isolated,
+3 GB of disk free), and a move deploys like any start: images go from central,
+and builds are held to the approved Dockerfiles. A stack with data is stopped,
+backed up to central and restored on the new node before it starts; it moves
+only after 15 minutes without traffic, at most once a day. Never moved: pinned
+agents, stacks whose build changed since the approval, and stacks that run on
+central only (runtime egress, workload secrets). A move that fails puts the
+stack back where it was, with the reason in its error.
+
 ## Status
 
 Admin → Machines shows one line per worker:
