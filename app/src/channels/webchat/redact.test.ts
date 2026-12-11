@@ -95,7 +95,16 @@ describe('redactSensitiveData — false-positive guards', () => {
     ])
       expect(redactSensitiveData(t)).toBe(t);
     expect(redactSensitiveData('my password is Hunter2!')).not.toContain('Hunter2');
+    expect(redactSensitiveData('password: sunshine')).not.toContain('sunshine');
+  });
+
+  it('masks a real secret that only starts like a reference, or follows "is"', () => {
     for (const [t, secret] of [
+      ['DB_PASSWORD=$Sup3rS3cretVal', 'Sup3rS3cretVal'],
+      ['password: $ecretPassw0rd', 'ecretPassw0rd'],
+      ['password=<hunter2xyz99', 'hunter2xyz99'],
+      ['my password is letmein', 'letmein'],
+      ['the token is abcdefghijk', 'abcdefghijk'],
       ['password is hunter2', 'hunter2'],
       ['the password is sunshine', 'sunshine'],
       ['my password is letmein.', 'letmein'],
@@ -103,7 +112,13 @@ describe('redactSensitiveData — false-positive guards', () => {
       ["password is 'dragon'", 'dragon'],
     ])
       expect(redactSensitiveData(t)).not.toContain(secret);
-    expect(redactSensitiveData('password: sunshine')).not.toContain('sunshine');
+    for (const t of [
+      'DB_PASSWORD=$DB_PASSWORD',
+      'TOKEN=${apiToken}',
+      'password=<your-password>',
+      'API_KEY=$(cat key.txt)',
+    ])
+      expect(redactSensitiveData(t)).toBe(t);
   });
 
   it('still masks a literal value next to a variable', () => {
@@ -150,5 +165,14 @@ describe('redactMessageContent', () => {
     expect(redactMessageContent(`key ${key}`)).toBe(redactSensitiveData(`key ${key}`));
     // Not JSON after all: redacted as text.
     expect(redactMessageContent(`{ not json ${key}`)).toBe(redactSensitiveData(`{ not json ${key}`));
+  });
+
+  it('leaves JSON with nothing to redact byte for byte, big numbers and spacing too', () => {
+    for (const t of ['[1, 2, 12345678901234567890]', '{\n  "id": 98765432109876543210,\n  "ok": true\n}'])
+      expect(redactMessageContent(t)).toBe(t);
+    const key = 'sk-ant-api03-' + 'b'.repeat(40);
+    const out = redactMessageContent(`{ "id": 12345678901234567890, "text": "key ${key}" }`);
+    expect(out).toContain('"id": 12345678901234567890');
+    expect(out).not.toContain(key);
   });
 });
