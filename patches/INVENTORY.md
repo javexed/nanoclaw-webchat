@@ -217,7 +217,7 @@ src/session-manager.ts
 src/templates/create-agent.test.ts
     test timeout for slow CI runners
 
-## PRODUCT — shrink via seam registries (57)
+## PRODUCT — shrink via seam registries (58)
 
 src/seam/session-hooks.ts
     two additions to the seam's session hooks: turn gates are told whether the
@@ -387,9 +387,18 @@ src/cli/dispatch.ts
     asks the approval words (registry.ts) for the held reply and for the
     approved outcome before its own text; insertions only, the original lines
     still run when no words are installed
+    one 'cli.command' audit line per state-changing ncl command (host or
+    agent caller, command, ok/failed, id args only; reads are skipped)
 src/cli/dispatch.test.ts
     tests for the precheck: refusal before a card, words above the full
-    command line, pinned args overriding the agent's own
+    command line, pinned args overriding the agent's own; the cli.command
+    audit line (ids only, reads skipped)
+src/modules/agent-to-agent/db/agent-destinations.ts
+    audit 'destination.add' / 'destination.remove' for every destination edge
+    (who can address whom). Actor 'system'; the caller's own audit line
+    (room.wire, cli.command) names the person or agent. Insertions only: the
+    bulk delete counts the rows first rather than reading the delete's result.
+    A seam hook on destination changes would retire it.
 src/modules/index.ts
     module barrel registrations, including approvals' expiry and words
 src/modules/typing/index.test.ts

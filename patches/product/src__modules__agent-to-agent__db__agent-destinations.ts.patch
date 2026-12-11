@@ -1,0 +1,77 @@
+diff --git a/src/modules/agent-to-agent/db/agent-destinations.ts b/src/modules/agent-to-agent/db/agent-destinations.ts
+index 62963b8f..532c7452 100644
+--- a/src/modules/agent-to-agent/db/agent-destinations.ts
++++ b/src/modules/agent-to-agent/db/agent-destinations.ts
+@@ -35,6 +35,7 @@
+  *     — iterates over `getSessionsByAgentGroup(agentGroupId)`)
+  */
+ import type { AgentDestination } from '../../../types.js';
++import { audit } from '../../../audit.js';
+ import { getDb } from '../../../db/connection.js';
+ import { deletePoliciesTouching, removeMessagePolicy } from './agent-message-policies.js';
+ 
+@@ -50,6 +51,20 @@ export async function createDestination(row: AgentDestination): Promise<void> {
+      VALUES (@agent_group_id, @local_name, @target_type, @target_id, @created_at)`,
+     row,
+   );
++  // Who can address whom is access control: record every edge as it appears.
++  // Actor is the host process; callers (wiring, create_agent, ncl) have their
++  // own audit lines naming the person or agent behind them.
++  audit({
++    type: 'destination.add',
++    actor: 'system',
++    effect: 'ok',
++    detail: {
++      agentGroupId: row.agent_group_id,
++      localName: row.local_name,
++      targetType: row.target_type,
++      targetId: row.target_id,
++    },
++  });
+ }
+ 
+ export async function getDestinations(agentGroupId: string): Promise<AgentDestination[]> {
+@@ -116,6 +131,14 @@ export async function deleteDestination(agentGroupId: string, localName: string)
+   if (row?.target_type === 'agent') {
+     await removeMessagePolicy(agentGroupId, row.target_id);
+   }
++  if (row) {
++    audit({
++      type: 'destination.remove',
++      actor: 'system',
++      effect: 'ok',
++      detail: { agentGroupId, localName, targetType: row.target_type, targetId: row.target_id },
++    });
++  }
+ }
+ 
+ /**
+@@ -129,6 +152,13 @@ export async function deleteDestination(agentGroupId: string, localName: string)
+  * below to find them BEFORE calling this (the rows are gone afterwards).
+  */
+ export async function deleteAllDestinationsTouching(agentGroupId: string): Promise<void> {
++  // Counted first, for the audit line after the delete.
++  const touching = await getDb().get<{ n: number }>(
++    'SELECT COUNT(*) AS n FROM agent_destinations WHERE agent_group_id = ? OR (target_type = ? AND target_id = ?)',
++    agentGroupId,
++    'agent',
++    agentGroupId,
++  );
+   await getDb().run(
+     'DELETE FROM agent_destinations WHERE agent_group_id = ? OR (target_type = ? AND target_id = ?)',
+     agentGroupId,
+@@ -136,6 +166,14 @@ export async function deleteAllDestinationsTouching(agentGroupId: string): Promi
+     agentGroupId,
+   );
+   await deletePoliciesTouching(agentGroupId);
++  if ((touching?.n ?? 0) > 0) {
++    audit({
++      type: 'destination.remove',
++      actor: 'system',
++      effect: 'ok',
++      detail: { agentGroupId, scope: 'all-touching', count: touching!.n },
++    });
++  }
+ }
+ 
+ /**

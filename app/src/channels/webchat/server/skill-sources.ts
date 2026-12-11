@@ -77,6 +77,47 @@ export async function githubFetch(url: string, headers: Record<string, string>):
   }
 }
 
+/** Files one skill may hold. The 8 MB cap below is the real bound. */
+export const MAX_SKILL_FILES = 200;
+const MAX_FILES = MAX_SKILL_FILES;
+
+/**
+ * The URL given as a skill has no SKILL.md at its top. `skills` = how many
+ * SKILL.md files lie below it (a collection), 0 when none or unknown.
+ */
+export class NotASkillError extends Error {
+  constructor(
+    readonly skills: number,
+    folder: boolean,
+  ) {
+    super(
+      skills > 1
+        ? `This ${folder ? 'folder' : 'repo'} holds ${skills} skills. Import one skill's folder, or add the ${folder ? 'folder' : 'repo'} as a skill source.`
+        : skills === 1
+          ? "The skill is in a subfolder. Import that folder's URL."
+          : 'That folder has no SKILL.md — not an Agent Skill',
+    );
+    this.name = 'NotASkillError';
+  }
+}
+
+/** SKILL.md files under a path, from one tree listing. 0 on any failure. */
+async function countSkills(owner: string, repo: string, branch: string, base: string): Promise<number> {
+  try {
+    const r = await githubFetch(
+      `https://api.github.com/repos/${owner}/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+      { 'User-Agent': 'nanoclaw', Accept: 'application/vnd.github+json' },
+    );
+    if (!r.ok) return 0;
+    const tree = ((await r.json()) as { tree?: Array<{ path: string; type: string }> }).tree ?? [];
+    const prefix = base ? base + '/' : '';
+    return tree.filter((t) => t.type === 'blob' && t.path.startsWith(prefix) && /(^|\/)SKILL\.md$/i.test(t.path))
+      .length;
+  } catch {
+    return 0;
+  }
+}
+
 // Recursively fetch a GitHub folder via the contents API. Input is host-locked
 // to github.com (parsed by the caller); the API + download_urls only reach
 // github's own hosts, so there's no SSRF surface. Capped in files + bytes.
@@ -85,8 +126,8 @@ export async function fetchGithubDir(
   repo: string,
   branch: string,
   dirPath: string,
+  opts: { skill?: boolean } = {},
 ): Promise<Array<{ rel: string; content: Buffer }>> {
-  const MAX_FILES = 60;
   const MAX_BYTES = 8 * 1024 * 1024;
   const base = dirPath.replace(/\/+$/, '');
   // Walk the tree first (serial — each level needs its parent listing), then
@@ -99,6 +140,15 @@ export async function fetchGithubDir(
     if (!r.ok) throw new Error(`GitHub API ${r.status}`);
     const items = (await r.json()) as Array<{ type: string; path: string; download_url: string | null; size: number }>;
     if (!Array.isArray(items)) throw new Error('That URL is a file, not a folder');
+    // A skill has its SKILL.md at the top. Without one, say so before walking
+    // what may be a whole collection of skills.
+    if (
+      opts.skill &&
+      p === base &&
+      !items.some((it) => it.type === 'file' && /^SKILL\.md$/i.test(it.path.split('/').pop() ?? ''))
+    ) {
+      throw new NotASkillError(await countSkills(owner, repo, branch, base), Boolean(base));
+    }
     for (const it of items) {
       if (files.length >= MAX_FILES) throw new Error(`Too many files (>${MAX_FILES})`);
       if (it.type === 'dir') {

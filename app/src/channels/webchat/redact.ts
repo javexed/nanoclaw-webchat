@@ -76,17 +76,23 @@ const PATTERNS: RedactPattern[] = [
  * variable, command substitution, %VAR%, {{template}} or <placeholder>. The
  * key=value rules leave these alone (`dbPassword="$DB_PASSWORD"`).
  */
+// Each form must be whole: an unbraced variable is upper-case (`$DB_PASSWORD`,
+// not `$ecretPassw0rd`), a placeholder closes (`<your-password>`, not
+// `<hunter2`), a substitution closes its parenthesis. A real secret that
+// merely starts with `$` or `<` is masked.
 const REFERENCE =
-  /^(?:\$\{?[A-Za-z_]\w*\}?|\$\(.*|\$env:[A-Za-z_]\w*|%[A-Za-z_]\w*%|\{\{.*\}\}|<[^<>]*>?)['"]?[,;)]?$/i;
+  /^(?:\$\{[A-Za-z_]\w*\}|\$[A-Z_][A-Z0-9_]*|\$\([^()]*\)|\$env:[A-Za-z_]\w*|%[A-Za-z_]\w*%|\{\{[^{}]*\}\}|<[A-Za-z][\w .-]{0,40}>)['"]?[,;)]?$/;
 
 /**
- * "the password is blank": after "is", a common descriptive word is prose,
- * not a password. Any other word ("password is letmein") is still masked:
- * a short list plus English adjective/participle endings, never "any
- * lowercase word".
+ * "the password is required": after "is", one of these words is prose, not a
+ * password. A list, not "any lowercase word": "my password is letmein" is a
+ * password.
  */
 const PROSE_WORD =
-  /^(?:a|an|the|not|now|still|also|only|just|too|in|on|off|set|unset|blank|empty|gone|real|wrong|right|null|none|nil|ok|okay|fine|same|new|old|short|long|weak|strong|known|unknown|valid|invalid|correct|incorrect|stale|bad|good|true|false|safe|unsafe|current|default|plain|optional|mandatory|private|there|here|what|which|where|this|that|it|[a-z]+(?:ed|ing|ly|able|ible|less|ous|ive|ent|ant))[^\w\s]*$/;
+  /^(?:blank|empty|required|missing|wrong|incorrect|invalid|correct|valid|set|unset|not|none|null|optional|needed|expired|changed|reset|stored|saved|hidden|masked|redacted|the|a|an|your|my|our|their|its|in|on|at|for|too|still|now|here|there|below|above|same|different|weak|strong|long|short|new|old|available|unavailable|enabled|disabled|sensitive|generated|encrypted|hashed|known|unknown|shown|visible|safe|configured|provided|ready|attached|included|rotated|revoked|working|real|actual|fake|plain|simple|easy|hard|obvious|fine|ok|okay|good|bad|important|mandatory|shared|personal|private|public|temporary|permanent|default|random|unique|complex|broken|compromised|leaked|exposed|right|also|only|just|probably|usually|always|never|currently|already|correctly|incorrectly|gone|lost|done|off|fixed|updated|deleted|removed|active|inactive|locked|unlocked|pending|accepted|rejected|cleared|different)[^\w\s]*$/;
+
+/** A `<placeholder with spaces>` the value regex cut at its first space: closed within the next few words. */
+const PLACEHOLDER = /^['"]?<[A-Za-z][\w .-]{0,40}>/;
 
 function maskValue(value: string, label: string, keep?: { prefix?: number; suffix?: number }): string {
   const prefix = keep?.prefix ?? 0;
@@ -105,8 +111,15 @@ export function redactSensitiveData(text: string): string {
   let result = text;
   for (const { pattern, label, keep } of PATTERNS) {
     pattern.lastIndex = 0;
-    result = result.replace(pattern, (match, value?: unknown) => {
+    result = result.replace(pattern, (match: string, ...args: unknown[]) => {
+      const value = args[0];
+      const offset = args[args.length - 2] as number;
+      const whole = args[args.length - 1] as string;
       if (typeof value === 'string' && REFERENCE.test(value)) return match;
+      if (typeof value === 'string' && /^['"]?</.test(value)) {
+        const at = offset + match.lastIndexOf(value);
+        if (PLACEHOLDER.test(whole.slice(at, at + 48))) return match;
+      }
       if (label === 'CONN_PASSWORD') {
         const colonAt = match.indexOf(':', 3);
         const atSign = match.lastIndexOf('@');
@@ -144,21 +157,19 @@ export function redactSensitiveData(text: string): string {
 export function redactMessageContent(content: string): string {
   const t = content.trimStart();
   if (t.startsWith('{') || t.startsWith('[')) {
-    let parsed: unknown;
     try {
-      parsed = JSON.parse(content);
+      JSON.parse(content);
     } catch {
       return redactSensitiveData(content);
     }
-    const walk = (v: unknown): unknown =>
-      typeof v === 'string'
-        ? redactSensitiveData(v)
-        : Array.isArray(v)
-          ? v.map(walk)
-          : v && typeof v === 'object'
-            ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
-            : v;
-    return JSON.stringify(walk(parsed));
+    // Valid JSON: its string literals are the only quoted runs, so each can be
+    // redacted in place. Everything else (spacing, key order, numbers too big
+    // for a double) stays byte for byte.
+    return content.replace(/"(?:[^"\\]|\\.)*"/g, (lit) => {
+      const v = JSON.parse(lit) as string;
+      const r = redactSensitiveData(v);
+      return r === v ? lit : JSON.stringify(r);
+    });
   }
   return redactSensitiveData(content);
 }

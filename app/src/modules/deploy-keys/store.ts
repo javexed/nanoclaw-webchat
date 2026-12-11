@@ -44,7 +44,8 @@ export interface StoredKey {
 /** Key names become filenames, so anything but a plain slug is refused. */
 export const NAME_RE = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
 /** `user@host`; host is a name or an IPv4 address. */
-export const TARGET_RE = /^[a-z_][a-z0-9._-]{0,31}@[a-zA-Z0-9.-]+$/;
+// The host never starts with '-': it reaches ssh-keyscan, which would read it as an option.
+export const TARGET_RE = /^[a-z_][a-z0-9._-]{0,31}@[a-zA-Z0-9][a-zA-Z0-9.-]*$/;
 const GROUP_RE = /^[A-Za-z0-9_-]{1,80}$/;
 /** `user@host via jumpuser@jumphost`: reach the first through the second, itself a target of the key. */
 const VIA_RE = /^(\S+)\s+via\s+(\S+)$/;

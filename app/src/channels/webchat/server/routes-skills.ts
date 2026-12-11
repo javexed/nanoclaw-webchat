@@ -24,6 +24,7 @@ import { MARKETPLACE_ID } from './constants.js';
 import {
   SKILL_DISCOVERY_URL,
   fetchGithubDir,
+  NotASkillError,
   latestCommitSha,
   resolveDiscoveredSkillUrl,
   resolveSourceUrl,
@@ -626,8 +627,9 @@ export async function importSkillHandler(req: IncomingMessage, res: ServerRespon
   }
   let files: Array<{ rel: string; content: Buffer }>;
   try {
-    files = await fetchGithubDir(owner, repo, branch, dir);
+    files = await fetchGithubDir(owner, repo, branch, dir, { skill: true });
   } catch (err) {
+    if (err instanceof NotASkillError) return json(res, 422, { error: err.message });
     return json(res, 502, { error: 'Fetch failed: ' + (err instanceof Error ? err.message : String(err)) });
   }
   if (!files.some((f) => f.rel === 'SKILL.md')) {
@@ -680,8 +682,9 @@ export async function inspectSkillHandler(req: IncomingMessage, res: ServerRespo
   const skillName = sanitizeSkillName((dir ? dir.split('/').pop() : repo) || repo);
   let files: Array<{ rel: string; content: Buffer }>;
   try {
-    files = await fetchGithubDir(owner, repo, branch, dir);
+    files = await fetchGithubDir(owner, repo, branch, dir, { skill: true });
   } catch (err) {
+    if (err instanceof NotASkillError) return json(res, 422, { error: err.message });
     return json(res, 502, { error: 'Fetch failed: ' + (err instanceof Error ? err.message : String(err)) });
   }
   if (!files.some((f) => f.rel === 'SKILL.md')) {

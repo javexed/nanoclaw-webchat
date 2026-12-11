@@ -160,3 +160,13 @@ describe('pinning supplied host keys', () => {
     expect([...pinned].sort()).toEqual(['192.0.2.50', '198.51.100.7']);
   });
 });
+
+describe('a target', () => {
+  it('never has a host that starts with "-" (it reaches ssh-keyscan)', async () => {
+    const { TARGET_RE } = await import('./store.js');
+    expect(TARGET_RE.test('deploy@git.example.com')).toBe(true);
+    expect(TARGET_RE.test('deploy@192.0.2.10')).toBe(true);
+    expect(TARGET_RE.test('deploy@-oProxyCommand=x')).toBe(false);
+    expect(TARGET_RE.test('deploy@-v')).toBe(false);
+  });
+});

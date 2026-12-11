@@ -13,11 +13,14 @@ import { createMessagingGroupAgent, getMessagingGroupByPlatform } from '../../..
 import { insertMessage } from '../../../mailbox/sqlite/session-db.js';
 import { inboundDbPath, openInboundDb } from '../../../session-db-access.js';
 import { initGroupFilesystem } from '../../../group-init.js';
+import { audit, auditActor } from '../../../audit.js';
 import { log } from '../../../log.js';
 import {
   createDestination,
+  deleteDestination,
   getDestinationByName,
   getDestinationByTarget,
+  getDestinations,
   normalizeName,
 } from '../../../modules/agent-to-agent/db/agent-destinations.js';
 import { projectDestinationsToActiveSessions } from './project-destinations.js';
@@ -63,7 +66,7 @@ export async function wireAgentToWebchatRoom(
   roomName: string,
   platformId: string,
   agentGroupId: string,
-): Promise<void> {
+): Promise<boolean> {
   // db.createWebchatRoom is itself idempotent on (channel_type='webchat', platform_id).
   await createWebchatRoom(roomName, platformId);
   const mg = await getMessagingGroupByPlatform('webchat', platformId);
@@ -74,7 +77,7 @@ export async function wireAgentToWebchatRoom(
     mg.id,
     agentGroupId,
   );
-  if (existing) return;
+  if (existing) return false;
   await createMessagingGroupAgent({
     id: randomUUID(),
     messaging_group_id: mg.id,
@@ -144,6 +147,66 @@ export async function wireAgentToWebchatRoom(
   }
   // Wirings changed — recompute engage patterns.
   await recomputeEngagePatterns(platformId);
+  return true;
+}
+
+/**
+ * Audit one agent ↔ room wiring change ('room.wire' / 'room.unwire'). Callers
+ * emit it AFTER their transaction commits, so a rolled-back wiring never shows
+ * up as done. Identifiers only. `userId` null = no human behind it (system).
+ */
+export function auditRoomWiring(
+  type: 'room.wire' | 'room.unwire',
+  p: { userId: string | null; roomId: string; agentGroupId: string; reason?: string },
+): void {
+  audit({
+    type,
+    actor: p.userId ? auditActor({ kind: 'human', userId: p.userId }) : 'system',
+    effect: 'ok',
+    detail: { room: p.roomId, agentGroupId: p.agentGroupId, ...(p.reason ? { reason: p.reason } : {}) },
+  });
+}
+
+/**
+ * Drop the agent-to-agent links, both ways, between `agentGroupId` and each of
+ * `peerIds` it no longer shares any room with. Called after a room change
+ * (an agent removed, a room deleted): wireAgentToWebchatRoom made those links
+ * because the two shared a room, and they no longer do. A pair still sharing a
+ * room keeps its links. Running sessions of every touched agent get the new
+ * list. Each removal is audited (destination.remove). Returns the count.
+ *
+ * Links an agent made by creating another (create_agent) look the same, so a
+ * pair that shares no room any more loses those too.
+ */
+export async function dropA2aLinksNoLongerShared(agentGroupId: string, peerIds: string[]): Promise<number> {
+  const touched = new Set<string>([agentGroupId]);
+  let removed = 0;
+  if (await hasTable(getDb(), 'agent_destinations')) {
+    for (const peer of peerIds) {
+      if (peer === agentGroupId) continue;
+      const shared = await getDb().get(
+        `SELECT 1 FROM messaging_group_agents a
+           JOIN messaging_group_agents b ON b.messaging_group_id = a.messaging_group_id
+          WHERE a.agent_group_id = ? AND b.agent_group_id = ? LIMIT 1`,
+        agentGroupId,
+        peer,
+      );
+      if (shared) continue;
+      for (const [owner, target] of [
+        [agentGroupId, peer],
+        [peer, agentGroupId],
+      ]) {
+        for (const d of await getDestinations(owner)) {
+          if (d.target_type !== 'agent' || d.target_id !== target) continue;
+          await deleteDestination(owner, d.local_name);
+          removed++;
+          touched.add(owner);
+        }
+      }
+    }
+  }
+  for (const id of touched) await projectDestinationsToActiveSessions(id);
+  return removed;
 }
 
 /**
