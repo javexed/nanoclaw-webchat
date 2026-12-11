@@ -822,6 +822,18 @@ address or to port 11434 is refused with a 503.
   line. Those values are pinned into the approved arguments: if anything
   changed before the owner answered, the deploy is refused. Images then run
   by that digest, even if the tag moves.
+- **Secrets.** An owner sets a stack's own keys on the host
+  (`ncl workloads secret-set --group <id> --name <stack> --secret API_KEY --value …
+  [--services '["api"]']`; `secret-delete` removes one). They live in
+  `data/workload-secrets/<id>.json` (0600) and reach the containers only
+  through the generated override, never the workspace. The agent sees names
+  (`ncl workloads secrets`). While a stack has any, its approval pins each
+  service's whole spec and every file of each build folder, so the next
+  deploy after a change, or after the first secret, needs a card. The agent
+  may not `exec` into it, and `logs` output has the values masked (plainly
+  and as base64, hex and URL-encoded). Stacks with secrets run on central
+  only. Masking narrows what an app can show, but the guard is the pin: an
+  app that prints its key does so only if an owner approved that code.
 - **Quota.** Memory and CPU per agent across its stacks
   (`ncl workloads quota-set --group <id> --memory_mb … --cpus … --disk_gb …`),
   and the slice across all agents. Disk is measured every ten minutes (volume

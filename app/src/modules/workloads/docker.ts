@@ -29,6 +29,7 @@ import { buildOverride, overlappingIndexes, subnetFor, type OverrideInput } from
 import { EGRESS_KEY } from './policy.js';
 import { workloadSetting } from './settings.js';
 import type { Workload } from './store.js';
+import { secretEnvFor } from './secrets.js';
 import { ALIASES_KEY } from './translate.js';
 
 const run = promisify(execFile);
@@ -411,6 +412,14 @@ export function writeFiles(
         addresses: w.addresses,
         aliases,
         ...(egress?.services.length ? { egress } : {}),
+        // Central only: a worker refuses environment in the override (worker-main.ts), and the values stay here.
+        ...(w.node === LOCAL_NODE
+          ? {
+              secrets: Object.fromEntries(
+                Object.keys(services).map((n) => [n, escapeInterpolation(secretEnvFor(w.id, n))]),
+              ),
+            }
+          : {}),
       }),
     ),
     { mode: 0o600 },

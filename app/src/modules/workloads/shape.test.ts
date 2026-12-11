@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { checkStack } from './policy.js';
 import {
+  contextDigest,
   decodeApproved,
   describeShape,
   encodeApproved,
@@ -116,5 +117,44 @@ describe('the shape an owner approves', () => {
     expect(normalizeArgs(['B=2', 'A'])).toEqual(['A=', 'B=2']);
     expect(hashArgs({ A: 'x', B: '2' })).toBe(hashArgs(['B=2', 'A=x']));
     expect(fromLines('# c\nFROM a AS b\nRUN x\nfrom c\n')).toEqual(['a AS b', 'c']);
+  });
+});
+
+describe('a stack holding secrets', () => {
+  it('pins each service’s spec and each build folder’s files', async () => {
+    const plain = await stackShape(dir, stackOf(STACK), async () => D1);
+    const pinned = await stackShape(dir, stackOf(STACK), async () => D1, null, { pinAll: true });
+    expect(pinned.hash).not.toBe(plain.hash);
+    expect(pinned.services.web.spec).toMatch(/^[a-f0-9]{32}$/);
+    expect(pinned.services.api.files).toMatch(/^[a-f0-9]{32}$/);
+    expect(plain.services.web.spec).toBeUndefined();
+    // A command change: same images, so the plain shape stays; the pinned one moves.
+    const cmd = STACK.replace('image: nginx:1.27', 'image: nginx:1.27\n    command: ["sh", "-c", "env"]');
+    expect((await stackShape(dir, stackOf(cmd), async () => D1)).hash).toBe(plain.hash);
+    expect((await stackShape(dir, stackOf(cmd), async () => D1, null, { pinAll: true })).hash).not.toBe(pinned.hash);
+    // Code in the build folder: free without secrets, pinned with them.
+    fs.writeFileSync(path.join(dir, 'api', 'index.js'), 'console.log(process.env)\n');
+    try {
+      expect((await stackShape(dir, stackOf(STACK), async () => D1)).hash).toBe(plain.hash);
+      expect((await stackShape(dir, stackOf(STACK), async () => D1, null, { pinAll: true })).hash).not.toBe(
+        pinned.hash,
+      );
+    } finally {
+      fs.rmSync(path.join(dir, 'api', 'index.js'));
+    }
+  });
+
+  it('reads a build folder without following links, and never matches one outside the workspace', () => {
+    expect(contextDigest(dir, './api')).toBe(contextDigest(dir, 'api'));
+    expect(contextDigest(dir, '../')).toMatch(/^outside/);
+    expect(contextDigest(dir, 'nope')).toMatch(/^missing/);
+    fs.symlinkSync('/etc', path.join(dir, 'api', 'link'));
+    try {
+      const withLink = contextDigest(dir, 'api');
+      expect(withLink).toMatch(/^[a-f0-9]{32}$/);
+      expect(withLink).not.toBe(contextDigest(dir, 'api').replace(/./, 'x'));
+    } finally {
+      fs.rmSync(path.join(dir, 'api', 'link'));
+    }
   });
 });
