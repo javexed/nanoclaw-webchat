@@ -594,3 +594,21 @@ describe('maybePrejudgeApproval records the triage', () => {
     expect(ok).toBe(false);
   });
 });
+
+describe('quick-call effort', () => {
+  const sent = (fetchFn: ReturnType<typeof vi.fn>) =>
+    JSON.parse((fetchFn.mock.calls[0][1] as RequestInit).body as string) as Record<string, unknown>;
+
+  it("sends the model's quick-call effort", async () => {
+    const fetchFn = vi.fn().mockResolvedValue(okResponse('{"verdict":"approve","reason":"ok"}'));
+    const deps = { ...baseDeps(fetchFn), getModel: () => ({ ...MODEL, quick_effort: 'low' }) };
+    await prejudgeApproval(makeApproval(), 'q', deps);
+    expect(sent(fetchFn).reasoning_effort).toBe('low');
+  });
+
+  it('sends no effort when the model has none', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(okResponse('{"verdict":"approve","reason":"ok"}'));
+    await prejudgeApproval(makeApproval(), 'q', baseDeps(fetchFn));
+    expect(sent(fetchFn)).not.toHaveProperty('reasoning_effort');
+  });
+});

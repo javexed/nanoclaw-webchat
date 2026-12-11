@@ -156,3 +156,38 @@ describe('links planted in the agent-writable folder', () => {
     expect(fs.lstatSync(path.join(path.dirname(settingsPath), 'model-env-owned.json')).isFile()).toBe(true);
   });
 });
+
+describe("the model's default effort (effortLevel)", () => {
+  const settings = (): Record<string, unknown> => JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  const setEffort = (id: string, v: string | null) =>
+    getDb().run(`UPDATE webchat_models SET agent_effort = ? WHERE id = ?`, v, id);
+
+  it('writes it for a model that has one, follows a change, and removes it with the model', async () => {
+    await setEffort('cloud', 'low');
+    await assignModelToAgent(GROUP, 'cloud');
+    await writeAgentSettingsForAssignedModel(GROUP);
+    expect(settings().effortLevel).toBe('low');
+    // Top level, never the env var: that one would outrank the agent's own effort.
+    expect(settingsEnv()).not.toHaveProperty('CLAUDE_CODE_EFFORT_LEVEL');
+
+    await setEffort('cloud', 'high');
+    await writeAgentSettingsForAssignedModel(GROUP);
+    expect(settings().effortLevel).toBe('high');
+
+    await assignModelToAgent(GROUP, 'local');
+    await writeAgentSettingsForAssignedModel(GROUP);
+    expect(settings()).not.toHaveProperty('effortLevel');
+  });
+
+  it("keeps an operator's own effortLevel, and lets it win", async () => {
+    fs.writeFileSync(settingsPath, JSON.stringify({ effortLevel: 'medium', env: {} }));
+    await setEffort('cloud', 'low');
+    await assignModelToAgent(GROUP, 'cloud');
+    await writeAgentSettingsForAssignedModel(GROUP);
+    expect(settings().effortLevel).toBe('medium');
+
+    await assignModelToAgent(GROUP, 'local');
+    await writeAgentSettingsForAssignedModel(GROUP);
+    expect(settings().effortLevel).toBe('medium');
+  });
+});

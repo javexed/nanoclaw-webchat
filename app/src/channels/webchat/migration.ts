@@ -1657,3 +1657,19 @@ export const moduleWebchatDropRunners: Migration = {
     `);
   },
 };
+
+/**
+ * Per-model reasoning effort (both optional). agent_effort: the default an
+ * agent on this model runs at (Claude Code's effortLevel; the agent's own
+ * effort outranks it). quick_effort: the reasoning_effort sent on short
+ * one-shot calls (approval pre-judge, agent drafter), since servers disagree on
+ * the values: Ollama wants "none", GLM on vLLM only "low"/"high".
+ */
+export const moduleWebchatModelEffort: Migration = {
+  version: 243,
+  name: 'webchat-model-effort',
+  async up(db) {
+    await db.exec(`ALTER TABLE webchat_models ADD COLUMN agent_effort TEXT;`);
+    await db.exec(`ALTER TABLE webchat_models ADD COLUMN quick_effort TEXT;`);
+  },
+};

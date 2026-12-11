@@ -1806,8 +1806,17 @@ export interface WebchatModel {
   endpoint: string | null;
   model_id: string;
   credential_ref: string | null;
+  /** Default effort for agents on this model (Claude Code effortLevel); null = harness default. */
+  agent_effort?: string | null;
+  /** reasoning_effort for short one-shot calls (pre-judge, drafter); null = caller's own default. */
+  quick_effort?: string | null;
   created_at: number;
 }
+
+/** Claude Code effort levels an agent default may take. */
+export const AGENT_EFFORTS = ['low', 'medium', 'high', 'max'] as const;
+/** OpenAI-style reasoning_effort values a quick call may send. */
+export const QUICK_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high'] as const;
 
 export async function listWebchatModels(): Promise<WebchatModel[]> {
   return (await getDb().all(`SELECT * FROM webchat_models ORDER BY name COLLATE NOCASE`)) as WebchatModel[];
@@ -1819,27 +1828,36 @@ export async function getWebchatModel(id: string): Promise<WebchatModel | undefi
 
 export async function createWebchatModel(m: WebchatModel): Promise<void> {
   await getDb().run(
-    `INSERT INTO webchat_models (id, name, kind, endpoint, model_id, credential_ref, created_at)
-       VALUES (@id, @name, @kind, @endpoint, @model_id, @credential_ref, @created_at)`,
-    m,
+    `INSERT INTO webchat_models (id, name, kind, endpoint, model_id, credential_ref, agent_effort, quick_effort, created_at)
+       VALUES (@id, @name, @kind, @endpoint, @model_id, @credential_ref, @agent_effort, @quick_effort, @created_at)`,
+    { ...m, agent_effort: m.agent_effort ?? null, quick_effort: m.quick_effort ?? null },
   );
 }
 
 export async function updateWebchatModel(
   id: string,
-  patch: { name?: string; endpoint?: string | null; model_id?: string; credential_ref?: string | null },
+  patch: {
+    name?: string;
+    endpoint?: string | null;
+    model_id?: string;
+    credential_ref?: string | null;
+    agent_effort?: string | null;
+    quick_effort?: string | null;
+  },
 ): Promise<void> {
   const existing = await getWebchatModel(id);
   if (!existing) return;
   const next = { ...(await existing), ...patch };
   await getDb().run(
     `UPDATE webchat_models
-       SET name = ?, endpoint = ?, model_id = ?, credential_ref = ?
+       SET name = ?, endpoint = ?, model_id = ?, credential_ref = ?, agent_effort = ?, quick_effort = ?
        WHERE id = ?`,
     next.name,
     next.endpoint,
     next.model_id,
     next.credential_ref,
+    next.agent_effort ?? null,
+    next.quick_effort ?? null,
     id,
   );
 }

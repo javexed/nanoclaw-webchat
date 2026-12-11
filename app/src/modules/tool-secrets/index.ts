@@ -116,6 +116,12 @@ export const WORKSPACE: Scope = { kind: 'workspace' };
 export interface AssignedSecretSource {
   ids(admin: OnecliAdmin): Promise<string[]>;
   wants(agentGroupId: string): Promise<boolean>;
+  /**
+   * Of `ids`, the ones this group's agents hold, when that is not all of them
+   * (a keyed model server's key: only agents on that model). Without it, a
+   * group that `wants` holds every id.
+   */
+  wantedIds?(agentGroupId: string): Promise<string[]>;
 }
 const assignedSources: AssignedSecretSource[] = [];
 export function registerAssignedSecretSource(source: AssignedSecretSource): void {
@@ -131,7 +137,9 @@ async function assignedSourceIds(
   for (const source of assignedSources) {
     const ids = await source.ids(admin);
     for (const id of ids) managed.add(id);
-    if (ids.length && (await source.wants(agentGroupId).catch(() => false))) wanted.push(...ids);
+    if (!ids.length || !(await source.wants(agentGroupId).catch(() => false))) continue;
+    if (!source.wantedIds) wanted.push(...ids);
+    else wanted.push(...(await source.wantedIds(agentGroupId).catch(() => [])).filter((id) => ids.includes(id)));
   }
   return { managed, wanted };
 }

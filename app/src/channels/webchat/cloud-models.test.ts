@@ -15,7 +15,11 @@ vi.mock('child_process', async (orig) => ({
   },
 }));
 // Every agent's assignment is tool-secrets' job; here only that it is asked to redo it.
-type Source = { ids: (admin: unknown) => Promise<string[]>; wants: (agentGroupId: string) => Promise<boolean> };
+type Source = {
+  ids: (admin: unknown) => Promise<string[]>;
+  wants: (agentGroupId: string) => Promise<boolean>;
+  wantedIds?: (agentGroupId: string) => Promise<string[]>;
+};
 const toolSecrets = vi.hoisted(() => ({
   reconcileAllAgents: vi.fn(async () => {}),
   reconcileGroupAgents: vi.fn(async () => {}),
@@ -28,12 +32,13 @@ vi.mock('../../modules/tool-secrets/index.js', () => ({
 }));
 // Each group's model (its assignment, else the default), and its enrolled members.
 const groups = vi.hoisted(() => ({
-  models: new Map<string, { endpoint: string | null }>(),
+  models: new Map<string, { endpoint: string | null; kind?: string; credential_ref?: string | null }>(),
   members: new Map<string, string[]>(),
 }));
 vi.mock('./db.js', async (orig) => ({
   ...(await orig<object>()),
   getEffectiveModelForAgent: async (id: string) => groups.models.get(id) ?? null,
+  listWebchatModels: async () => [...groups.models.values()],
 }));
 vi.mock('../../modules/user-credentials/db.js', async (orig) => ({
   ...(await orig<object>()),
@@ -380,7 +385,8 @@ describe('the router behind the gateway', () => {
   });
 
   it('names the router secrets, for the agents whose model the router serves (the source tool-secrets reads)', async () => {
-    expect(toolSecrets.sources).toHaveLength(1);
+    // The router's source first; the keyed-model source second (its own test below).
+    expect(toolSecrets.sources).toHaveLength(2);
     const source = toolSecrets.sources[0]!;
     const vault = [
       { id: 'sec-m', name: 'LiteLLM inst router messages' },
@@ -397,6 +403,37 @@ describe('the router behind the gateway', () => {
     for (const id of ['ag-cloud', 'ag-auto', 'ag-named']) expect(await source.wants(id)).toBe(true);
     for (const id of ['ag-ollama', 'ag-claude', 'ag-none']) expect(await source.wants(id)).toBe(false);
     expect(await routerServesGroup('ag-cloud', root)).toBe(true);
+  });
+
+  it("names each keyed model server's key, held only by the agents on that model", async () => {
+    const source = toolSecrets.sources[1]!;
+    const vault = [
+      { id: 'sec-glm', name: 'Spark vLLM API key' },
+      { id: 'sec-other', name: 'Other vLLM key' },
+    ];
+    groups.models.set('ag-spark', {
+      endpoint: 'http://100.96.0.10:8000/v1',
+      kind: 'openai-compatible',
+      credential_ref: 'sec-glm',
+    });
+    groups.models.set('ag-other', {
+      endpoint: 'http://10.0.0.5:8000/v1',
+      kind: 'openai-compatible',
+      credential_ref: 'sec-other',
+    });
+    // A credential_ref the vault no longer knows is not named.
+    groups.models.set('ag-gone', {
+      endpoint: 'http://10.0.0.6:8000/v1',
+      kind: 'openai-compatible',
+      credential_ref: 'sec-deleted',
+    });
+    groups.models.set('ag-ollama', { endpoint: 'http://127.0.0.1:11434', kind: 'ollama', credential_ref: null });
+    expect((await source.ids(fakeAdmin(vault).admin)).sort()).toEqual(['sec-glm', 'sec-other']);
+    expect(await source.wants('ag-spark')).toBe(true);
+    expect(await source.wantedIds!('ag-spark')).toEqual(['sec-glm']);
+    expect(await source.wantedIds!('ag-other')).toEqual(['sec-other']);
+    expect(await source.wants('ag-ollama')).toBe(false);
+    expect(await source.wants('ag-none')).toBe(false);
   });
 
   it('at spawn, re-applies a group whose hold no longer matches its model, and leaves a matching one be', async () => {

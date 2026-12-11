@@ -40,7 +40,7 @@ import {
 } from '../../modules/tool-secrets/index.js';
 import { listGroupMemberEnrollments } from '../../modules/user-credentials/db.js';
 import { userCredsAgentIdentifier } from '../../modules/user-credentials/identity.js';
-import { getEffectiveModelForAgent } from './db.js';
+import { getEffectiveModelForAgent, listWebchatModels } from './db.js';
 
 export interface CloudProvider {
   id: string;
@@ -296,6 +296,29 @@ export async function routerServesGroup(agentGroupId: string, root = process.cwd
 registerAssignedSecretSource({
   ids: async (admin) => (await routerSecrets(admin).catch(() => [])).map((s) => s.id),
   wants: (agentGroupId) => routerServesGroup(agentGroupId),
+});
+
+// A keyed model server's key (Models → credential_ref, e.g. vLLM --api-key)
+// belongs to every identity an agent on that model runs under: the group's own
+// agent AND each member's. A member's identity is rebuilt around ONE model
+// credential (their own Claude key, say) at every tool-secret change, so a key
+// assigned outside this list was dropped there, and that member's turns on the
+// model then failed ("this agent does not have access"). Only agents on the
+// model hold it.
+registerAssignedSecretSource({
+  ids: async (admin) => {
+    const refs = (await listWebchatModels())
+      .filter((m) => m.kind === 'openai-compatible' && m.credential_ref)
+      .map((m) => m.credential_ref!);
+    if (!refs.length) return [];
+    const known = new Set((await admin.listAllSecrets()).map((s) => s.id));
+    return [...new Set(refs)].filter((id) => known.has(id));
+  },
+  wants: async (agentGroupId) => !!(await getEffectiveModelForAgent(agentGroupId).catch(() => null))?.credential_ref,
+  wantedIds: async (agentGroupId) => {
+    const ref = (await getEffectiveModelForAgent(agentGroupId).catch(() => null))?.credential_ref;
+    return ref ? [ref] : [];
+  },
 });
 
 /**

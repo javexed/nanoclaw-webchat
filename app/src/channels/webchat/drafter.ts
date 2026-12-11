@@ -347,9 +347,10 @@ async function runDraftViaModel(prompt: string, model: WebchatModel): Promise<Dr
           { role: 'user', content: prompt },
         ],
         // Else a thinking model spends the whole budget reasoning and returns
-        // empty content. Ollama's OpenAI-compat endpoint honours only this
-        // (`think:false` is ignored); non-reasoning models ignore it.
-        reasoning_effort: 'none',
+        // empty content. Ollama's OpenAI-compat endpoint honours only 'none'
+        // (`think:false` is ignored); non-reasoning models ignore it. A model
+        // whose server rejects 'none' (GLM on vLLM: only low/high) sets its own.
+        reasoning_effort: model.quick_effort || 'none',
       }),
       signal: AbortSignal.timeout(MODEL_REQUEST_TIMEOUT_MS),
     });

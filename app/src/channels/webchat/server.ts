@@ -105,6 +105,7 @@ import {
   rModelsManageGet,
   rModelHostsGet,
   rModelFitContextPut,
+  rModelLoadPost,
   rModelFitCheckPost,
   rModelFitStartPost,
   rModelsContextVariantPost,
@@ -1116,6 +1117,7 @@ const RE_ROOM_BROADCAST = /^\/api\/rooms\/([^/]+)\/sessions\/broadcast$/;
 const RE_ROUTER_DEL = /^\/api\/router\/routers\/([^/]+)$/;
 const RE_MODEL_ID = /^\/api\/models\/([^/]+)$/;
 const RE_MODEL_TEST = /^\/api\/models\/([^/]+)\/test$/;
+const RE_MODEL_LOAD = /^\/api\/models\/([^/]+)\/load$/;
 const RE_APPROVE = /^\/api\/approvals\/([^/]+)\/respond$/;
 const RE_APPROVE_RESEND = /^\/api\/approvals\/([^/]+)\/resend$/;
 const RE_USER_ID = /^\/api\/users\/([^/]+)$/;
@@ -3036,6 +3038,8 @@ const API_ROUTES: ApiRoute[] = [
   { method: 'GET', path: '/api/models/cloud', guards: ['owner'], h: rCloudModelsGet },
   { method: 'GET', path: '/api/models/cloud/models', guards: ['owner'], h: rCloudModelsListGet },
   { method: 'POST', path: RE_MODEL_TEST, guards: ['owner', 'csrf'], h: rModelTestPost },
+  // Owners and global admins; the handler checks (no 'admin' guard exists).
+  { method: 'POST', path: RE_MODEL_LOAD, guards: ['csrf'], h: rModelLoadPost, audit: 'model.load' },
   { method: 'POST', path: '/api/models/cloud', guards: ['csrf', 'owner'], h: rCloudModelsPost, audit: 'model.cloud' },
   {
     method: 'POST',
