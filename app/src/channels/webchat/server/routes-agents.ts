@@ -102,12 +102,19 @@ import {
   parseAgentLearning,
   recomputeEngagePatterns,
   wireAgentToWebchatRoom,
+  auditRoomWiring,
 } from './agent-wiring.js';
 import { pendingAgentImports, spawnTar, spoolUploadToTmp, sweepPendingImports } from './archive.js';
 import { mcpServerForUI, reloadAgentMcpServers } from './mcp-registry.js';
 import { reloadAgentModelEnv } from './model-wiring.js';
 import { codexAvailable, copilotAvailable, grokAvailable, opencodeAvailable, piAvailable } from './providers.js';
-import { fetchGithubDir, latestCommitSha, resolveDiscoveredSkillUrl, resolveSourceUrl } from './skill-sources.js';
+import {
+  NotASkillError,
+  fetchGithubDir,
+  latestCommitSha,
+  resolveDiscoveredSkillUrl,
+  resolveSourceUrl,
+} from './skill-sources.js';
 import {
   SkillOrigin,
   USER_SKILLS_DIR,
@@ -1353,8 +1360,9 @@ export async function importScopedSkillHandler(
   }
   let files: Array<{ rel: string; content: Buffer }>;
   try {
-    files = await fetchGithubDir(owner, repo, branch, dir);
+    files = await fetchGithubDir(owner, repo, branch, dir, { skill: true });
   } catch (err) {
+    if (err instanceof NotASkillError) return json(res, 422, { error: err.message });
     return json(res, 502, { error: 'Fetch failed: ' + (err instanceof Error ? err.message : String(err)) });
   }
   if (!files.some((f) => f.rel === 'SKILL.md')) {
