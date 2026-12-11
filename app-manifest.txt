@@ -18,6 +18,8 @@ container/agent-runner/src/noop-tool-cap.ts
 container/agent-runner/src/noop-tool-cap.test.ts
 container/agent-runner/src/failure-notice.ts
 container/agent-runner/src/failure-notice.test.ts
+container/agent-runner/src/safeguard-fallback.ts
+container/agent-runner/src/safeguard-fallback.test.ts
 src/modules/agent-status
 container/agent-runner/src/db/status-events.test.ts
 container/agent-runner/src/providers/summarize-thinking.test.ts
