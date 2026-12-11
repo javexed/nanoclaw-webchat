@@ -1,8 +1,8 @@
 diff --git a/src/router.ts b/src/router.ts
-index 415dc9a1..3b69fcad 100644
+index 825351d2..ded336b1 100644
 --- a/src/router.ts
 +++ b/src/router.ts
-@@ -385,6 +385,11 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
+@@ -387,6 +387,11 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
      const agentGroup = await getAgentGroup(agent.agent_group_id);
      if (!agentGroup) continue;
  
@@ -14,7 +14,7 @@ index 415dc9a1..3b69fcad 100644
      // Effective thread id for THIS wiring: the event-derived address is
      // policy-stripped when the wiring (or its channel declaration) opts out
      // of threads. event.replyTo is operator intent from the CLI admin
-@@ -426,6 +431,13 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
+@@ -428,6 +433,13 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
        continue;
      }
  
@@ -28,7 +28,7 @@ index 415dc9a1..3b69fcad 100644
      const engages = await evaluateEngage(agent, messageText, isMention, mg, effectiveThreadId);
  
      const accessOk = engages && (!accessGate || (await accessGate(event, userId, mg, agent.agent_group_id)).allowed);
-@@ -509,6 +521,26 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
+@@ -511,6 +523,26 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
   *                      thread). A session that holds only accumulated
   *                      chatter does not count.
   */
@@ -55,7 +55,7 @@ index 415dc9a1..3b69fcad 100644
  async function evaluateEngage(
    agent: MessagingGroupAgent,
    text: string,
-@@ -521,7 +553,12 @@ async function evaluateEngage(
+@@ -523,7 +555,12 @@ async function evaluateEngage(
        const pat = agent.engage_pattern ?? '.';
        if (pat === '.') return true;
        try {
@@ -69,7 +69,16 @@ index 415dc9a1..3b69fcad 100644
        } catch {
          // Bad regex: fail open so admin sees the agent responding + can fix.
          return true;
-@@ -713,6 +750,7 @@ async function deliverToAgent(
+@@ -591,7 +628,7 @@ async function deliverToAgent(
+   // Seam: a module gate may veto this turn; a module resolver may re-key it (a different session, its own
+   // inbound write, no cross-session fan). The three calls below are rebound to the seam's wrappers for the rest
+   // of this function — their lines are upstream's, unchanged.
+-  if (await vetoTurn(mg, agent.agent_group_id, userId, event)) return;
++  if (await vetoTurn(mg, agent.agent_group_id, userId, event, wake)) return;
+   const keyOverride = await resolveSessionKeyOverride(mg, agent.agent_group_id, userId, effectiveThreadId);
+   const { resolveSession, writeSessionMessage, fanInboundMessage } = reKeyedTurn(seamUpstream(), {
+     keyOverride,
+@@ -727,6 +764,7 @@ async function deliverToAgent(
      startTypingRefresh(
        session.id,
        session.agent_group_id,

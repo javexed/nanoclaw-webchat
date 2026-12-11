@@ -1,0 +1,49 @@
+diff --git a/src/seam/routing-hooks.ts b/src/seam/routing-hooks.ts
+index 7c474b25..be1782ad 100644
+--- a/src/seam/routing-hooks.ts
++++ b/src/seam/routing-hooks.ts
+@@ -6,7 +6,12 @@ import { fanInboundMessage } from '../modules/cross-session-context/index.js';
+ import { resolveSession, writeSessionMessage } from '../session-manager.js';
+ import type { InboundEvent } from '../channels/adapter.js';
+ import type { MessagingGroup, Session } from '../types.js';
+-import { consultTurnGates, runSessionInboundWriter, type SessionKeyOverride } from './session-hooks.js';
++import {
++  consultTurnGates,
++  runSessionCatchUps,
++  runSessionInboundWriter,
++  type SessionKeyOverride,
++} from './session-hooks.js';
+ 
+ /**
+  * Inbound delivery-plan resolver: an installed module may decide, per event,
+@@ -97,8 +102,9 @@ export async function vetoTurn(
+   agentGroupId: string,
+   userId: string | null,
+   event: InboundEvent,
++  wake = true,
+ ): Promise<boolean> {
+-  const veto = await consultTurnGates(mg, agentGroupId, userId);
++  const veto = await consultTurnGates(mg, agentGroupId, userId, wake);
+   if (!veto) return false;
+   recordDroppedMessage({
+     channel_type: event.channelType,
+@@ -174,6 +180,19 @@ export function reKeyedTurn(upstream: DeliverToAgentCalls, ctx: ReKeyedTurnCtx):
+           },
+         });
+         if (handled) return;
++      } else if (ctx.wake && resolved) {
++        // Not re-keyed: a module may first add what this session missed.
++        await runSessionCatchUps({
++          agentGroupId,
++          session: resolved,
++          roomId: ctx.roomId,
++          currentMessageId: ctx.currentMessageId,
++          deliveryAddr: {
++            platformId: msg.platformId ?? null,
++            channelType: msg.channelType ?? null,
++            threadId: msg.threadId ?? null,
++          },
++        });
+       }
+       let content = msg.content;
+       if (ctx.hints) {

@@ -1,8 +1,26 @@
 diff --git a/src/modules/agent-to-agent/agent-route.ts b/src/modules/agent-to-agent/agent-route.ts
-index f94a9bf6..b1f8bf5a 100644
+index f94a9bf6..aba58c5b 100644
 --- a/src/modules/agent-to-agent/agent-route.ts
 +++ b/src/modules/agent-to-agent/agent-route.ts
-@@ -306,6 +306,23 @@ async function performAgentRoute(
+@@ -32,6 +32,7 @@ import { resolveSession, sessionDir, withExistingMailboxSession, writeSessionMes
+ import type { PendingApproval, Session } from '../../types.js';
+ import { requestApproval } from '../approvals/index.js';
+ import { A2A_MESSAGE_GATE_ACTION, a2aSend } from './guard.js';
++import { ownedTargetSession } from './owned-route.js';
+ 
+ export { isSafeAttachmentName };
+ export { A2A_MESSAGE_GATE_ACTION } from './guard.js';
+@@ -178,6 +179,9 @@ async function resolveTargetSession(
+   sourceSession: Session,
+   targetAgentGroupId: string,
+ ): Promise<Session> {
++  // Where sessions belong to people (session-ownership.ts), the message stays with its person.
++  const owned = await ownedTargetSession(msg, sourceSession, targetAgentGroupId);
++  if (owned) return owned;
+   const originSessionId = await withExistingMailboxSession(sourceSession.agent_group_id, sourceSession.id, (srcDb) => {
+     let origin: string | null = null;
+     if (msg.in_reply_to) {
+@@ -306,6 +310,23 @@ async function performAgentRoute(
    // leaves the message in an inbox nothing reads; route it once more if so.
    for (let attempt = 1; attempt <= 2; attempt++) {
      const targetSession = await resolveTargetSession(msg, session, targetAgentGroupId);
@@ -26,7 +44,7 @@ index f94a9bf6..b1f8bf5a 100644
      const a2aMsgId = `a2a-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
  
      // If the source message references files (via `send_file`), forward the
-@@ -329,6 +346,12 @@ async function performAgentRoute(
+@@ -329,6 +350,12 @@ async function performAgentRoute(
        from: session.agent_group_id,
        to: targetAgentGroupId,
        targetSession: targetSession.id,

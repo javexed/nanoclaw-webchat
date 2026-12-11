@@ -10,13 +10,18 @@
  * Imported for side effects by src/modules/index.js (added by the installer).
  */
 import { resolveSession, writeOutboundDirect } from '../../session-manager.js';
-import { registerSessionKeyResolver, registerSessionInboundWriter, registerTurnGate } from '../../seam/index.js';
+import {
+  registerSessionCatchUp,
+  registerSessionKeyResolver,
+  registerSessionInboundWriter,
+  registerTurnGate,
+} from '../../seam/index.js';
 import {
   registerAgentIdentityResolver,
   registerContainerEnvResolver,
   registerSessionPrepareHook,
 } from '../../seam/index.js';
-import { writeMemberTranscript } from './fanout.js';
+import { writeMemberTranscript, writeSessionCatchUp } from './fanout.js';
 import { log } from '../../log.js';
 import { getDb, hasTable } from '../../db/connection.js';
 import { registerApprovalAgentGroupFallback } from '../approvals/agent-identity.js';
@@ -32,10 +37,13 @@ import { apiKeyAllowedFor, credentialName, oauthAllowedFor } from './policy.js';
 import { realOnecliAdmin } from './onecli-admin.js';
 import {
   memberSessionKey,
+  memberThreadFromKey,
   memberUserFromKey,
   userCredsAgentIdentifier,
   WORKSPACE_DEFAULT_USER_ID,
 } from './identity.js';
+import { getMessagingGroup } from '../../db/messaging-groups.js';
+import { registerA2aSessionOwnership } from '../agent-to-agent/session-ownership.js';
 
 /** The agent group's provider, mapped to the two UserCreds-supported families. */
 
@@ -109,6 +117,45 @@ async function hasPersonalEnrollment(userId: string, agentGroupId: string): Prom
   const row = await getUserCredsCredential(userId, agentGroupId);
   return row?.status === 'active' && !row.secret_id;
 }
+
+/**
+ * Agent-to-agent messages stay with the person whose conversation sent them.
+ * A session's person is the user half of its per-member key (or a bare user
+ * id, the older shape the spawn hook also reads as one). On the receiving
+ * agent, that person's session is the one the router would give them in the
+ * same chat and thread (evaluateRoomCredState: their own credential or
+ * personal secrets there); without one, the agent's common session.
+ */
+export function a2aSessionOwner(threadId: string | null): string | null {
+  if (!threadId) return null;
+  return memberUserFromKey(threadId) ?? (threadId.startsWith('webchat:') ? threadId : null);
+}
+
+export async function a2aMemberSession(
+  targetAgentGroupId: string,
+  owner: string,
+  source: { messaging_group_id: string | null; thread_id: string | null },
+): Promise<Awaited<ReturnType<typeof resolveSession>>['session'] | null> {
+  if (!source.messaging_group_id) return null;
+  const mg = await getMessagingGroup(source.messaging_group_id);
+  if (!mg) return null;
+  // Only an agent in that chat has a conversation there to join.
+  const wired = await getDb().get(
+    `SELECT 1 FROM messaging_group_agents WHERE messaging_group_id = ? AND agent_group_id = ? LIMIT 1`,
+    mg.id,
+    targetAgentGroupId,
+  );
+  if (!wired) return null;
+  const thread = memberThreadFromKey(source.thread_id);
+  const state = await evaluateRoomCredState(mg, targetAgentGroupId, owner, thread && thread !== 'main' ? thread : null);
+  if (!state.override) return null;
+  return (await resolveSession(targetAgentGroupId, mg.id, state.override.threadId, 'per-thread')).session;
+}
+
+registerA2aSessionOwnership({
+  ownerOf: (session) => a2aSessionOwner(session.thread_id),
+  memberSession: (targetAgentGroupId, owner, source) => a2aMemberSession(targetAgentGroupId, owner, source),
+});
 
 registerSessionKeyResolver(async (mg, agentGroupId, userId, threadId) => {
   return (await evaluateRoomCredState(mg, agentGroupId, userId, threadId)).override;
@@ -260,5 +307,9 @@ registerApprovalAgentGroupFallback(async (externalId) => await agentGroupForUser
 // Shared context: on a per-member wake, write the full room transcript into the
 // member's session (current → trigger=1, rest → trigger=0).
 registerSessionInboundWriter(writeMemberTranscript);
+
+// Catch-up: a turn in the room's common session first gets the room messages it
+// missed while members ran in their own sessions (a credential disconnected).
+registerSessionCatchUp(writeSessionCatchUp);
 
 export {};

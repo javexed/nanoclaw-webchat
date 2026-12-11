@@ -28,6 +28,8 @@ src/onecli-preflight.test.ts
 src/mcp-server-config.ts
 src/mcp-server-config.test.ts
 src/modules/user-credentials
+src/modules/agent-to-agent/session-ownership.ts
+src/modules/agent-to-agent/owned-route.ts
 src/modules/container-egress
 src/modules/provider-guard
 src/db/migrations/module-user-credentials.ts

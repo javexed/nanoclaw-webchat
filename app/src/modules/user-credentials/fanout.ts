@@ -26,7 +26,9 @@ import path from 'node:path';
 import { getWebchatMessages, type WebchatMessage } from '../../channels/webchat/db.js';
 import { memberThreadFromKey } from './identity.js';
 import { uploadsDir } from '../../channels/webchat/files.js';
-import { syncSessionContext, type ContextMessage } from '../../session-db-access.js';
+import { openInboundDb, openOutboundDb, syncSessionContext, type ContextMessage } from '../../session-db-access.js';
+import { getAgentGroup } from '../../db/agent-groups.js';
+import { getDb } from '../../db/connection.js';
 import type { SessionInboundWriterArgs } from '../../seam/index.js';
 import { log } from '../../log.js';
 
@@ -120,4 +122,130 @@ export async function writeMemberTranscript(args: SessionInboundWriterArgs): Pro
   if (!sawCurrent) return false;
   syncSessionContext(args.agentGroupId, args.session.id, msgs);
   return true;
+}
+
+/**
+ * Catch-up for a room's COMMON session (no member key). While a member's own
+ * credential is connected their turns run in their own session, so the common
+ * one never sees that exchange — the agent's replies included. When the
+ * credential goes, their next turn lands in the common session with none of
+ * it ("I asked those questions in a different session"). Before such a turn,
+ * add the room messages of this thread the session has not seen as context
+ * (trigger=0), so switching credentials changes the key, not the history.
+ *
+ * Only rooms where this agent has had member sessions: elsewhere every turn
+ * already goes to the common session. Seen = in the session's inbox (any id
+ * shape that names the room message) or sent by the session itself (its
+ * outbox texts — webchat stores agent replies verbatim). Only people's
+ * messages and this agent's own replies: other agents' turns were never this
+ * agent's context. Bounded by TRANSCRIPT_LIMIT; idempotent via stable ids.
+ */
+const CATCHUP_PREFIX = 'catchup-';
+// Not turns either: room dividers and skill-draft cards.
+const CATCHUP_SKIP = new Set(['context-divider', 'skill_draft']);
+
+/**
+ * The room message id an inbox row names, if any: `<roomId>:<agentGroup>` (the
+ * router), `<roomId>:<ag>:echo:<target>` (a sibling echo), or this module's
+ * prefixed context ids. Room ids are uuids, so they hold no ':'.
+ */
+export function roomIdOfInboxRow(id: string, sessionId: string): string | null {
+  for (const p of [`user-creds-${sessionId}-`, `${CATCHUP_PREFIX}${sessionId}-`]) {
+    if (id.startsWith(p)) return id.slice(p.length);
+  }
+  const i = id.indexOf(':');
+  return i > 0 ? id.slice(0, i) : null;
+}
+
+/** Did an echo or backfill row (text possibly cut with '…') already carry this text? */
+export function carriedBy(text: string, echoes: string[]): boolean {
+  return echoes.some((e) => e === text || (e.endsWith('…') && e.length > 1 && text.startsWith(e.slice(0, -1))));
+}
+
+async function hadMemberSessions(agentGroupId: string, roomId: string): Promise<boolean> {
+  const row = await getDb().get(
+    `SELECT 1 AS x FROM sessions s JOIN messaging_groups mg ON mg.id = s.messaging_group_id
+      WHERE s.agent_group_id = ? AND mg.platform_id = ? AND s.thread_id LIKE '%::%' LIMIT 1`,
+    agentGroupId,
+    roomId,
+  );
+  return !!row;
+}
+
+function textOf(raw: string): string | null {
+  try {
+    const t = (JSON.parse(raw) as { text?: unknown }).text;
+    return typeof t === 'string' ? t.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeSessionCatchUp(args: SessionInboundWriterArgs): Promise<void> {
+  if (args.deliveryAddr.channelType !== 'webchat') return;
+  if (memberThreadFromKey(args.session.thread_id)) return;
+  if (!(await hadMemberSessions(args.agentGroupId, args.roomId))) return;
+  const agent = await getAgentGroup(args.agentGroupId);
+  if (!agent) return;
+
+  const seen = new Set<string>();
+  const echoes: string[] = [];
+  const inbox = openInboundDb(args.agentGroupId, args.session.id);
+  try {
+    for (const r of inbox.prepare('SELECT id, content FROM messages_in').all() as { id: string; content: string }[]) {
+      // Cross-session echoes and backfill carry text, not the room id.
+      if (r.id.includes(':backfill:') || r.id.includes(':echo:')) {
+        const t = textOf(r.content);
+        if (t) echoes.push(t);
+      }
+      const rid = roomIdOfInboxRow(r.id, args.session.id);
+      if (rid) seen.add(rid);
+    }
+  } finally {
+    inbox.close();
+  }
+  const sent = new Set<string>();
+  try {
+    const out = openOutboundDb(args.agentGroupId, args.session.id);
+    try {
+      for (const r of out.prepare('SELECT content FROM messages_out').all() as { content: string }[]) {
+        const t = textOf(r.content);
+        if (t) sent.add(t);
+      }
+    } finally {
+      out.close();
+    }
+  } catch {
+    /* no outbox yet: the session has sent nothing */
+  }
+
+  const thread = args.session.thread_id ?? 'main';
+  const msgs: ContextMessage[] = [];
+  for (const m of await getWebchatMessages(args.roomId, TRANSCRIPT_LIMIT, thread)) {
+    if (m.id === args.currentMessageId || seen.has(m.id)) continue;
+    if (SKIP_TYPES.has(m.message_type) || CATCHUP_SKIP.has(m.message_type)) continue;
+    const fromAgent = m.sender_type === 'agent';
+    // A rate-limit notice is stored under the agent's name but is not its reply.
+    if (fromAgent && m.limit_resets_at != null) continue;
+    if (fromAgent && m.sender !== agent.name) continue;
+    const text = (m.content ?? '').trim();
+    if (fromAgent && sent.has(text)) continue;
+    if (text && carriedBy(text, echoes)) continue;
+    msgs.push({
+      id: `${CATCHUP_PREFIX}${args.session.id}-${m.id}`,
+      kind: 'chat',
+      timestamp: new Date(m.created_at).toISOString(),
+      platformId: args.deliveryAddr.platformId,
+      channelType: args.deliveryAddr.channelType,
+      threadId: args.deliveryAddr.threadId,
+      content: contentFor(m, args.roomId, false),
+      trigger: 0,
+    });
+  }
+  if (msgs.length === 0) return;
+  syncSessionContext(args.agentGroupId, args.session.id, msgs);
+  log.info('UserCreds catch-up: common session given missed room messages', {
+    sessionId: args.session.id,
+    count: msgs.length,
+  });
 }

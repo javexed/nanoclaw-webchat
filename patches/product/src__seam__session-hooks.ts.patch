@@ -1,0 +1,61 @@
+diff --git a/src/seam/session-hooks.ts b/src/seam/session-hooks.ts
+index 6425e20d..a4eca121 100644
+--- a/src/seam/session-hooks.ts
++++ b/src/seam/session-hooks.ts
+@@ -87,10 +87,15 @@ export interface TurnVeto {
+   /** Machine-readable reason recorded on the dropped message. */
+   reason: string;
+ }
++/**
++ * `wake`: whether this delivery wakes the agent (false = context only, e.g. a
++ * room message not addressed to it). A gate may let context through.
++ */
+ type TurnGate = (
+   mg: MessagingGroupKey,
+   agentGroupId: string,
+   userId: string | null,
++  wake: boolean,
+ ) => TurnVeto | null | Promise<TurnVeto | null>;
+ const turnGates: TurnGate[] = [];
+ export function registerTurnGate(fn: TurnGate): void {
+@@ -100,10 +105,11 @@ export async function consultTurnGates(
+   mg: MessagingGroupKey,
+   agentGroupId: string,
+   userId: string | null,
++  wake = true,
+ ): Promise<TurnVeto | null> {
+   for (const fn of turnGates) {
+     try {
+-      const veto = await fn(mg, agentGroupId, userId);
++      const veto = await fn(mg, agentGroupId, userId, wake);
+       if (veto) return veto;
+     } catch {
+       // a gate bug must never break routing — skip it
+@@ -132,6 +138,27 @@ const sessionInboundWriters: SessionInboundWriter[] = [];
+ export function registerSessionInboundWriter(fn: SessionInboundWriter): void {
+   sessionInboundWriters.push(fn);
+ }
++/**
++ * Optional session catch-up. For a wake turn the router writes normally (no
++ * key override), a module may first add context rows the session missed —
++ * e.g. room messages that went to a sibling session while a member's own
++ * credential was connected. Runs before the trigger is written, so the rows
++ * sort first. Every hook runs; a throwing hook is skipped. Core ships none.
++ */
++type SessionCatchUp = (args: SessionInboundWriterArgs) => void | Promise<void>;
++const sessionCatchUps: SessionCatchUp[] = [];
++export function registerSessionCatchUp(fn: SessionCatchUp): void {
++  sessionCatchUps.push(fn);
++}
++export async function runSessionCatchUps(args: SessionInboundWriterArgs): Promise<void> {
++  for (const fn of sessionCatchUps) {
++    try {
++      await fn(args);
++    } catch {
++      /* context is best-effort: the turn proceeds without it */
++    }
++  }
++}
+ export async function runSessionInboundWriter(args: SessionInboundWriterArgs): Promise<boolean> {
+   // First writer to return true claims the write (writers decline sessions
+   // they don't own); a throwing writer falls through to the next, and to the
