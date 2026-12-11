@@ -136,23 +136,47 @@ export async function modelPassthroughs(): Promise<
 }
 
 /**
+ * A model served by a machine of our own (a vLLM or Ollama host): it has an
+ * address, is not Anthropic's, and is not the cloud router (which forwards to
+ * cloud providers). An agent on one keeps its traffic on our machines.
+ */
+export function selfHostedModel(model: Pick<WebchatModel, 'kind' | 'endpoint'> | null | undefined): boolean {
+  return !!model?.endpoint && model.kind !== 'anthropic' && !agentRouterBase(model.endpoint);
+}
+
+/**
+ * The always-reachable hosts for an agent: the provider floor (Anthropic's API,
+ * a harness's own model domains) and its model's host(s). On a self-hosted
+ * model the Anthropic floor is dropped — the model server is then the only way
+ * out, so nothing the model asks for can reach Anthropic's API either. Pure.
+ */
+export function alwaysReachable(
+  model: Pick<WebchatModel, 'kind' | 'endpoint'> | null | undefined,
+  modelHosts: Array<string | null>,
+  harnessHosts: string[],
+): string[] {
+  const hosts = selfHostedModel(model) ? [] : [...ALWAYS_ALLOWED];
+  for (const h of [...harnessHosts, ...modelHosts]) if (h && !hosts.includes(h)) hosts.push(h);
+  return hosts;
+}
+
+/**
  * What this agent may always reach: the floor plus its effective model's own
- * host. Cached like the mode — this runs on every relayed connection.
+ * host (alwaysReachable). Cached like the mode — this runs on every relayed connection.
  */
 export async function modelHostsFor(agentGroupId: string): Promise<string[]> {
   const hit = hostsCache.get(agentGroupId);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.hosts;
   let hosts = [...ALWAYS_ALLOWED];
   try {
-    for (const h of harnessFloorHosts((await getContainerConfig(agentGroupId))?.provider)) {
-      if (!hosts.includes(h)) hosts.push(h);
-    }
+    const harness = harnessFloorHosts((await getContainerConfig(agentGroupId))?.provider);
     const model = await getEffectiveModelForAgent(agentGroupId);
     // The host it spawns on while its own is down, too (model-host-health.ts).
-    for (const m of [model, spawnModel(model, agentGroupId)]) {
-      const p = modelHostPattern(m);
-      if (p && !hosts.includes(p)) hosts.push(p);
-    }
+    hosts = alwaysReachable(
+      model,
+      [model, spawnModel(model, agentGroupId)].map((m) => modelHostPattern(m)),
+      harness,
+    );
   } catch (err) {
     log.warn('Egress: could not read the agent model — allowing the provider floor only', {
       agentGroupId,

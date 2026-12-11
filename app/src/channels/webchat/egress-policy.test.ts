@@ -15,6 +15,8 @@ import {
   recordBlocked,
   __auditedSizeForTest,
   __resetRunnerEgressForTest,
+  alwaysReachable,
+  selfHostedModel,
 } from './egress-policy.js';
 
 describe('runner egress patterns', () => {
@@ -160,5 +162,24 @@ describe('isSafeEgressHost', () => {
       '-leading.example',
     ])
       expect(isSafeEgressHost(h), JSON.stringify(h)).toBe(false);
+  });
+});
+
+describe('an agent on a self-hosted model reaches only its model server', () => {
+  const vllm = { kind: 'openai-compatible', endpoint: 'http://100.96.0.10:8000/v1' } as const;
+  const ollama = { kind: 'ollama', endpoint: 'http://192.168.0.50:11434' } as const;
+  const claude = { kind: 'anthropic', endpoint: null } as const;
+
+  it('knows a self-hosted model from Anthropic and the default', () => {
+    expect(selfHostedModel(vllm)).toBe(true);
+    expect(selfHostedModel(ollama)).toBe(true);
+    expect(selfHostedModel(claude)).toBe(false);
+    expect(selfHostedModel(null)).toBe(false);
+  });
+
+  it('drops the Anthropic floor for it, keeps it otherwise', () => {
+    expect(alwaysReachable(vllm, ['100.96.0.10:8000', '100.96.0.10:8000'], [])).toEqual(['100.96.0.10:8000']);
+    expect(alwaysReachable(claude, [null, null], [])).toEqual(['api.anthropic.com']);
+    expect(alwaysReachable(null, [null, null], [])).toEqual(['api.anthropic.com']);
   });
 });

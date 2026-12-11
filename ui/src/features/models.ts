@@ -123,11 +123,12 @@ export async function loadOllamaHostModels(host?: any) {
 }
 
 // Display label for a model kind. The STORED kind stays 'openai-compatible'
-// (it names the endpoint's protocol — what the probe detects); the UI says
-// "openai" for brevity. All kinds run the default Claude provider — LiteLLM
-// fronts openai-compatible models through its Anthropic-spec /v1/messages.
+// (it names the endpoint's protocol — what the probe detects). The UI says
+// "server": a model server such as vLLM or LiteLLM. "openai" read as the
+// company, and as the format used, when Claude Code calls these servers
+// through their Anthropic-style /v1/messages.
 export function modelKindLabel(kind?: any) {
-  return kind === 'openai-compatible' ? 'openai' : kind;
+  return kind === 'openai-compatible' ? 'server' : kind;
 }
 
 // A model registered as an openai-compatible endpoint pointing at the LiteLLM
@@ -187,6 +188,29 @@ function mountModelList(): void {
       if (selectedModelId.value === id && detail && !detail.hidden) closeModelDetail();
       else openModelDetail(id);
     },
+    onLoad: async (id: string, btn: HTMLButtonElement) => {
+      const model = allModels.value.find((m: any) => m.id === id);
+      if (!model) return;
+      const current = allModels.value.find((m: any) => m.serving === 'ready' || m.serving === 'loading');
+      const confirmed = await showConfirmModal({
+        title: `Load ${model.name}`,
+        body: current
+          ? `Agents on ${current.name} stop answering until it is loaded again. Loading takes about 10 minutes.`
+          : 'Loading takes about 10 minutes.',
+        confirmLabel: 'Load',
+        destructive: true,
+      });
+      if (!confirmed) return;
+      btn.disabled = true;
+      try {
+        await apiJson(`/api/models/${encodeURIComponent(id)}/load`, { method: 'POST' });
+        showToast(`Loading ${model.name}`, { kind: 'success' });
+        fetchModels();
+      } catch (err: any) {
+        showToast(String(err?.message || err), { kind: 'error' });
+        btn.disabled = false;
+      }
+    },
     onRemove: async (id: string, btn: HTMLButtonElement) => {
       btn!.disabled = true;
       try {
@@ -244,9 +268,24 @@ export function renderModels(): void {
       hint: isAuto ? 'Manage in Auto routing →' : null,
       uses: model.agents_assigned ?? 0,
       active: model.id === selectedModelId.value,
+      serving: model.serving ?? null,
+      canLoad: !!model.can_load,
     };
   });
   mountModelList();
+  watchLoading();
+}
+
+// While a model is loading on its server, re-read the roster so its dot turns
+// green on its own; stop once nothing is loading.
+let loadingTimer: ReturnType<typeof setInterval> | null = null;
+function watchLoading(): void {
+  const loading = allModels.value.some((m: any) => m.serving === 'loading');
+  if (loading && !loadingTimer) loadingTimer = setInterval(() => void fetchModels(), 30_000);
+  if (!loading && loadingTimer) {
+    clearInterval(loadingTimer);
+    loadingTimer = null;
+  }
 }
 
 let modelUsageApp: ReturnType<typeof createApp> | null = null;
@@ -291,6 +330,10 @@ export async function openModelDetail(id?: any) {
   $('#model-endpoint-label')!.hidden = model.kind !== 'ollama';
   $<HTMLInputElement>('#model-model-id')!.value = model.model_id;
   $('#model-discover-select')!.hidden = true;
+  // Effort applies to endpoint models; the built-in Anthropic path keeps Claude's own.
+  $('#model-effort-fields')!.hidden = model.kind === 'anthropic' || !state.isOwnerView;
+  $<HTMLSelectElement>('#model-agent-effort')!.value = model.agent_effort || '';
+  $<HTMLSelectElement>('#model-quick-effort')!.value = model.quick_effort || '';
   loadModelLiveFacts(model);
   renderReachabilityPanel(model);
 
@@ -517,6 +560,12 @@ export function wireModelsPanel(): void {
       name: ($<HTMLInputElement>('#model-name')?.value ?? '').trim(),
       model_id: ($<HTMLInputElement>('#model-model-id')?.value ?? '').trim(),
       endpoint: ($<HTMLInputElement>('#model-endpoint')?.value ?? '').trim() || null,
+      ...($('#model-effort-fields')?.hidden
+        ? {}
+        : {
+            agent_effort: $<HTMLSelectElement>('#model-agent-effort')?.value || null,
+            quick_effort: $<HTMLSelectElement>('#model-quick-effort')?.value || null,
+          }),
     };
     try {
       await apiJson(`/api/models/${encodeURIComponent(selectedModelId.value)}`, { method: 'PUT', body: patch });

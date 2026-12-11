@@ -9,6 +9,8 @@ import { getAgentGroup } from '../../../db/agent-groups.js';
 import { log } from '../../../log.js';
 import { forgetModelHosts } from '../egress-policy.js';
 import {
+  AGENT_EFFORTS,
+  QUICK_EFFORTS,
   createWebchatModel,
   deleteWebchatModel,
   getAgentsAssignedToModel,
@@ -56,7 +58,8 @@ import {
   type CloudModelStep,
 } from '../ollama-manage.js';
 import { probeContainerReachability } from '../reachability.js';
-import { isOwner } from '../roles.js';
+import { isGlobalAdmin, isOwner } from '../roles.js';
+import { loadOnServer, servingState, type Serving } from '../model-control.js';
 import { readBody } from './http.js';
 import {
   refreshUnassignedGroupsForDefaultModel,
@@ -80,7 +83,24 @@ export async function rModelsGet(ctx: RouteCtx, _m: RegExpMatchArray): Promise<v
   // Members get the roster (pickers need id/name/kind/model_id) but not the
   // infrastructure fields — endpoint (internal model-server URLs) and
   // credential_ref stay owner-only, matching the rest of the model surface.
-  return json(res, 200, await listModelsForUI(await isOwner(userId)));
+  const owner = await isOwner(userId);
+  return json(res, 200, await listModelsForUI(owner, owner || (await isGlobalAdmin(userId))));
+}
+
+/**
+ * Load a model on its one-model-at-a-time server (the DGX Sparks). Owners and
+ * global admins: it takes every agent on the model it replaces offline until
+ * that one is loaded again.
+ */
+export async function rModelLoadPost(ctx: RouteCtx, m: RegExpMatchArray): Promise<void> {
+  const { res, userId } = ctx;
+  if (!(await isOwner(userId)) && !(await isGlobalAdmin(userId)))
+    return json(res, 403, { error: 'Owners and admins only' });
+  const model = await getWebchatModel(decodeURIComponent(m[1]));
+  if (!model) return json(res, 404, { error: 'Model not found' });
+  const r = await loadOnServer(model);
+  if ('error' in r) return json(res, 409, { error: r.error });
+  return json(res, 202, { ok: true, serving: r.serving });
 }
 
 /** Manage → Models: the cloud providers and whether the router is there. */
@@ -402,6 +422,10 @@ export async function rModelFitContextPut(ctx: RouteCtx, _m: RegExpMatchArray): 
 }
 
 export interface ModelForUI extends WebchatModel {
+  /** On a one-model-at-a-time server: loaded, loading or not loaded. Absent elsewhere. */
+  serving?: Serving;
+  /** The viewer may load it there (owner or global admin, and not loaded). */
+  can_load?: boolean;
   agents_assigned: number;
   /** Named assignees so the detail panel can say WHO, not just how many. */
   agents: Array<{ id: string; name: string }>;
@@ -412,9 +436,10 @@ export interface ModelForUI extends WebchatModel {
   rooms: Array<{ id: string; name: string }>;
 }
 
-export async function listModelsForUI(includeSensitive: boolean): Promise<ModelForUI[]> {
+export async function listModelsForUI(includeSensitive: boolean, mayLoad = false): Promise<ModelForUI[]> {
   return Promise.all(
     (await listWebchatModels()).map(async (m) => {
+      const serving = await servingState(m);
       const ids = await getAgentsAssignedToModel(m.id);
       const roomMap = new Map<string, { id: string; name: string }>();
       for (const id of ids) {
@@ -426,12 +451,35 @@ export async function listModelsForUI(includeSensitive: boolean): Promise<ModelF
         // an internal model-server URL; every consumer that reads it is an
         // owner-gated flow: wizard Ollama select, STT cleanup, auto-learn).
         ...(includeSensitive ? {} : { endpoint: null, credential_ref: null }),
+        ...(serving ? { serving, can_load: mayLoad && serving === 'off' } : {}),
         agents_assigned: ids.length,
         agents: await Promise.all(ids.map(async (id) => ({ id, name: (await getAgentGroup(id))?.name ?? id }))),
         rooms: [...roomMap.values()],
       };
     }),
   );
+}
+
+/**
+ * The optional effort fields of a create/update body: absent → untouched,
+ * null or "" → cleared, else one of the allowed values.
+ */
+export function effortFields(body: {
+  agent_effort?: unknown;
+  quick_effort?: unknown;
+}): { agent_effort?: string | null; quick_effort?: string | null } | { error: string } {
+  const out: { agent_effort?: string | null; quick_effort?: string | null } = {};
+  for (const [key, allowed] of [
+    ['agent_effort', AGENT_EFFORTS],
+    ['quick_effort', QUICK_EFFORTS],
+  ] as const) {
+    const v = body[key];
+    if (v === undefined) continue;
+    if (v === null || v === '') out[key] = null;
+    else if (typeof v === 'string' && (allowed as readonly string[]).includes(v)) out[key] = v;
+    else return { error: `${key} must be one of ${allowed.join(', ')}, or empty` };
+  }
+  return out;
 }
 
 export async function createModelHandler(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -441,6 +489,8 @@ export async function createModelHandler(req: IncomingMessage, res: ServerRespon
     endpoint?: unknown;
     model_id?: unknown;
     credential_ref?: unknown;
+    agent_effort?: unknown;
+    quick_effort?: unknown;
   }>(req, res);
   if (body === undefined) return;
   if (typeof body.name !== 'string' || !body.name.trim()) return json(res, 400, { error: 'name required' });
@@ -453,6 +503,8 @@ export async function createModelHandler(req: IncomingMessage, res: ServerRespon
   const endpoint =
     typeof body.endpoint === 'string' && body.endpoint.trim() ? body.endpoint.trim().replace(/\/+$/, '') : null;
   const credential_ref = typeof body.credential_ref === 'string' ? body.credential_ref.trim() : null;
+  const efforts = effortFields(body);
+  if ('error' in efforts) return json(res, 400, { error: efforts.error });
 
   // Health-check / validate before persisting (Q5 — yes, on save).
   const validationError = await validateModel({ kind: body.kind, endpoint, model_id: body.model_id.trim() });
@@ -465,6 +517,8 @@ export async function createModelHandler(req: IncomingMessage, res: ServerRespon
     endpoint,
     model_id: body.model_id.trim(),
     credential_ref,
+    agent_effort: efforts.agent_effort ?? null,
+    quick_effort: efforts.quick_effort ?? null,
     created_at: Date.now(),
   };
   const hostsBefore = await rosterHosts();
@@ -485,9 +539,20 @@ export async function updateModelHandler(req: IncomingMessage, res: ServerRespon
     endpoint?: unknown;
     model_id?: unknown;
     credential_ref?: unknown;
+    agent_effort?: unknown;
+    quick_effort?: unknown;
   }>(req, res);
   if (body === undefined) return;
-  const patch: { name?: string; endpoint?: string | null; model_id?: string; credential_ref?: string | null } = {};
+  const efforts = effortFields(body);
+  if ('error' in efforts) return json(res, 400, { error: efforts.error });
+  const patch: {
+    name?: string;
+    endpoint?: string | null;
+    model_id?: string;
+    credential_ref?: string | null;
+    agent_effort?: string | null;
+    quick_effort?: string | null;
+  } = { ...efforts };
   if (typeof body.name === 'string' && body.name.trim()) patch.name = body.name.trim();
   if (body.endpoint === null) patch.endpoint = null;
   else if (typeof body.endpoint === 'string') patch.endpoint = body.endpoint.trim().replace(/\/+$/, '') || null;

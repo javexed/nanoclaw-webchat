@@ -133,6 +133,7 @@ describe('moduleWebchat migration', () => {
       'webchat-mcp-servers',
       'webchat-message-fts',
       'webchat-message-sender-user-id',
+      'webchat-model-effort',
       'webchat-models',
       'webchat-onboarding',
       'webchat-read-aloud',
