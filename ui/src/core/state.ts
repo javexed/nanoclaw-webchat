@@ -54,6 +54,7 @@ export interface Agent {
 /** Shape of the persisted user settings (see loadSettings in features/settings). */
 export interface Settings {
   theme: string;
+  look: string;
   font: string;
   sendKey: string;
   notifications: boolean;
