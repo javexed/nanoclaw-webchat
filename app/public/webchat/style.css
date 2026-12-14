@@ -6216,6 +6216,64 @@ a.skill-badge-origin:hover {
   color: var(--text-dim);
   margin-bottom: 4px;
 }
+
+/* Rendered Markdown in the card text: tight paragraphs and lists, code like the
+   transcript's, diff blocks with +/- lines tinted. */
+.approval-card .approval-text.md {
+  white-space: normal;
+}
+.approval-card .approval-text.md > :first-child {
+  margin-top: 0;
+}
+.approval-card .approval-text.md > :last-child {
+  margin-bottom: 0;
+}
+.approval-card .approval-text.md p {
+  margin: 0 0 0.5em;
+}
+.approval-card .approval-text.md ul,
+.approval-card .approval-text.md ol {
+  margin: 0 0 0.5em;
+  padding-left: 1.3em;
+}
+.approval-card .approval-text.md code {
+  background: var(--code-bg);
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 0.9em;
+  font-family: var(--font-mono);
+}
+.approval-card .approval-text.md pre {
+  background: var(--pre-bg);
+  padding: 8px 10px;
+  border-radius: 6px;
+  overflow: auto;
+  max-height: 280px;
+  margin: 0.5em 0;
+}
+.approval-card .approval-text.md pre code {
+  background: none;
+  padding: 0;
+  font-size: 0.85em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-card .approval-text.md .diff-add,
+.approval-card .approval-text.md .diff-del,
+.approval-card .approval-text.md .diff-ctx {
+  display: block;
+  margin: 0 -10px;
+  padding: 0 10px;
+}
+.approval-card .approval-text.md .diff-add {
+  color: var(--success-strong);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+.approval-card .approval-text.md .diff-del {
+  color: var(--delete-strong);
+  background: color-mix(in srgb, var(--delete-color) 12%, transparent);
+}
+
 .approval-card .approval-payload {
   font-family: ui-monospace, Menlo, monospace;
   font-size: var(--fs-xs);
