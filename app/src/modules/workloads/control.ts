@@ -590,10 +590,23 @@ async function upWorkloadNow(
 
 /** A change within the approved size and shape: no card. */
 export async function redeployWorkload(agentGroupId: string, name: string, file: string): Promise<Workload> {
-  return oneDeployAtATime(agentGroupId, name, () => redeployWorkloadNow(agentGroupId, name, file));
+  return oneDeployAtATime(agentGroupId, name, async () => (await redeployChecks(agentGroupId, name, file))());
 }
 
-async function redeployWorkloadNow(agentGroupId: string, name: string, file: string): Promise<Workload> {
+/**
+ * Redeploy's checks, run now; the returned step builds and deploys, one
+ * deploy of the stack at a time. Lets an agent's `ncl` (which gives up after
+ * 30 s) be refused at once while the minutes-long build runs in the
+ * background (cli.ts deployInBackground).
+ */
+export async function prepareRedeploy(agentGroupId: string, name: string, file: string): Promise<() => Promise<Workload>> {
+  if (deploying.has(`${agentGroupId}\0${name}`))
+    throw new Error(`"${name}" is already deploying: wait for it to finish (\`ncl workloads status\`), then try again`);
+  const step = await redeployChecks(agentGroupId, name, file);
+  return () => oneDeployAtATime(agentGroupId, name, step);
+}
+
+async function redeployChecks(agentGroupId: string, name: string, file: string): Promise<() => Promise<Workload>> {
   const existing = await findWorkload(agentGroupId, name);
   if (!existing)
     throw new Error(`no workload "${name}" yet: the first deploy is \`ncl workloads up\` (needs an approval)`);
@@ -607,8 +620,10 @@ async function redeployWorkloadNow(agentGroupId: string, name: string, file: str
     throw new Error(
       `this asks for ${stack.total.memoryMb} MB / ${stack.total.cpus} CPUs, more than the approved ${existing.approvedMemoryMb} MB / ${existing.approvedCpus}: use \`ncl workloads up\` (needs an approval)`,
     );
-  if (hasBuild(stack)) await noteUnapprovedBuild(agentGroupId);
-  return deploy(await updateWorkload(existing.id, { composeText: text, stack }), agentGroupId);
+  return async () => {
+    if (hasBuild(stack)) await noteUnapprovedBuild(agentGroupId);
+    return deploy(await updateWorkload(existing.id, { composeText: text, stack }), agentGroupId);
+  };
 }
 
 /**

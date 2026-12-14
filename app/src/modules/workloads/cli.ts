@@ -24,6 +24,8 @@ import { randomUUID } from 'crypto';
 import { audit } from '../../audit.js';
 import { quoteForCard } from '../../card-text.js';
 import { registerResource } from '../../cli/crud.js';
+import { getSession } from '../../db/sessions.js';
+import { notifyAgent } from '../approvals/index.js';
 import type { CallerContext } from '../../cli/frame.js';
 import { GROUP_SCOPE_RESOURCES } from '../../cli/registry.js';
 import {
@@ -37,6 +39,7 @@ import {
   execWorkload,
   extendWorkload,
   logsWorkload,
+  prepareRedeploy,
   psWorkload,
   redeployWorkload,
   restoreWorkload,
@@ -108,6 +111,32 @@ export function cardReason(v: unknown): string {
     .trim();
   const capped = one.length > MAX_REASON ? `${one.slice(0, MAX_REASON - 1)}…` : one;
   return quoteForCard(capped);
+}
+
+/**
+ * An agent's `ncl` gives up after 30 s and handles one command at a time,
+ * while a build can take minutes: the redeploy looked like a timeout and the
+ * agent's next commands queued behind it. So an agent's redeploy (and an
+ * `up` that needs no card) is checked at once, built in the background, and
+ * the result sent to the agent as a message. A second one while it builds is
+ * refused (control.ts prepareRedeploy). Carried from fix/on-26 ed811f7d.
+ */
+const backgroundDeploys = new Set<string>();
+async function deployInBackground(ctx: CallerContext, name: string, run: () => Promise<Workload>): Promise<string> {
+  const key = `${ctx.caller === 'agent' ? ctx.agentGroupId : 'host'}\0${name}`;
+  if (backgroundDeploys.has(key))
+    throw new Error(`"${name}" is already deploying; you will get a message when it finishes`);
+  const session = ctx.caller === 'agent' ? await getSession(ctx.sessionId) : undefined;
+  const tell = (text: string): Promise<void> => (session ? notifyAgent(session, text) : Promise.resolve());
+  backgroundDeploys.add(key);
+  void run()
+    .then(
+      (w) => tell(`${name} deployed: ${JSON.stringify(view(w))}`),
+      (e: unknown) => tell(`${name} deploy failed: ${e instanceof Error ? e.message : String(e)}`),
+    )
+    .catch(() => {})
+    .finally(() => backgroundDeploys.delete(key));
+  return `Deploying ${name} in the background; you will get a message with the result. Do not run it again.`;
 }
 
 const view = (w: Workload, open?: string) => ({
@@ -366,8 +395,11 @@ registerResource({
         // with no card. redeploy runs its own checks again (shape, size, builds),
         // so this does nothing \`ncl workloads redeploy\` would not. --publish
         // always needs its card, so it never takes this path.
-        if (!pub && (await withinApproval(g, c)))
+        if (!pub && (await withinApproval(g, c))) {
+          if (ctx.caller === 'agent')
+            return { done: await deployInBackground(ctx, name, await prepareRedeploy(g, name, str(args.file, 'file'))) };
           return { done: { ...view(await redeployWorkload(g, name, str(args.file, 'file'))), redeployed: true } };
+        }
         const size = (mb: number, cpus: number): string => `${gbText(mb)} memory, ${cpus} CPU`;
         const now = size(c.stack.total.memoryMb, c.stack.total.cpus);
         const was = c.existing ? size(c.existing.approvedMemoryMb, c.existing.approvedCpus) : null;
@@ -448,10 +480,15 @@ registerResource({
     },
     redeploy: {
       access: 'open',
-      description: 'Deploy a changed stack within its approved size and images (no approval needed).',
+      description:
+        'Deploy a changed stack within its approved size and images (no approval needed). Builds run in the background; the result comes as a message.',
       args: [GROUP, NAME, FILE],
-      handler: async (args, ctx) =>
-        view(await redeployWorkload(groupOf(args, ctx), str(args.name, 'name'), str(args.file, 'file'))),
+      handler: async (args, ctx) => {
+        const group = groupOf(args, ctx);
+        const name = str(args.name, 'name');
+        if (ctx.caller !== 'agent') return view(await redeployWorkload(group, name, str(args.file, 'file')));
+        return await deployInBackground(ctx, name, await prepareRedeploy(group, name, str(args.file, 'file')));
+      },
     },
     ps: {
       access: 'open',
