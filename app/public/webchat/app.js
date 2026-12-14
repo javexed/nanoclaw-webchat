@@ -22693,6 +22693,7 @@ function provideSettingsDeps(provided) {
 }
 var DEFAULTS = {
 	theme: "dark",
+	look: "classic",
 	font: "medium",
 	sendKey: "enter",
 	notifications: true,
@@ -22718,6 +22719,7 @@ function saveSettings(settings) {
 function applySettings() {
 	document.documentElement.setAttribute("data-theme", state.settings.theme);
 	document.documentElement.setAttribute("data-font", state.settings.font);
+	document.documentElement.setAttribute("data-look", state.settings.look);
 	const meta = document.querySelector("meta[name=\"theme-color\"]");
 	if (meta) {
 		const surface = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim();
@@ -22727,6 +22729,9 @@ function applySettings() {
 function renderSettingsModal() {
 	document.querySelectorAll("#theme-options .setting-option").forEach((btn) => {
 		btn.classList.toggle("active", btn.dataset.value === state.settings.theme);
+	});
+	document.querySelectorAll("#look-options .setting-option").forEach((btn) => {
+		btn.classList.toggle("active", btn.dataset.value === state.settings.look);
 	});
 	document.querySelectorAll("#font-options .setting-option").forEach((btn) => {
 		btn.classList.toggle("active", btn.dataset.value === state.settings.font);
@@ -23615,6 +23620,14 @@ function wireSettingsPanel2() {
 	document.querySelectorAll("#theme-options .setting-option").forEach((btn) => {
 		btn.addEventListener("click", () => {
 			if (state.settings) state.settings.theme = btn.dataset.value;
+			if (state.settings) saveSettings(state.settings);
+			applySettings();
+			renderSettingsModal();
+		});
+	});
+	document.querySelectorAll("#look-options .setting-option").forEach((btn) => {
+		btn.addEventListener("click", () => {
+			if (state.settings) state.settings.look = btn.dataset.value;
 			if (state.settings) saveSettings(state.settings);
 			applySettings();
 			renderSettingsModal();
