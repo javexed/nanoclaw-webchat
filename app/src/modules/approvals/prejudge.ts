@@ -398,6 +398,9 @@ export async function prejudgeApproval(
       body: JSON.stringify({
         model: model.model_id,
         temperature: 0,
+        // A thinking model with no effort may reason past the timeout (GLM on
+        // vLLM defaults to its maximum), escalating every consult.
+        ...(model.quick_effort ? { reasoning_effort: model.quick_effort } : {}),
         messages: [
           { role: 'system', content: PREJUDGE_RUBRIC },
           { role: 'user', content: lines.join('\n') },

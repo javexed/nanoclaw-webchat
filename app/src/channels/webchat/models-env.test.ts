@@ -74,6 +74,26 @@ describe('openCodeBackendEnv — the picked model reaches the harness', () => {
     expect(openCodeBackendEnv({ kind: 'ollama', endpoint: null, model_id: 'm' } as never)).toBeNull();
   });
 
+  it('maps a keyed self-hosted server through the gateway, text only, with its own limits', () => {
+    const b = openCodeBackendEnv({
+      kind: 'openai-compatible',
+      endpoint: 'http://192.0.2.44:8000/v1',
+      model_id: 'deepseek-ai/DeepSeek-V4-Flash-0731',
+      credential_ref: 'secret-1',
+    } as never)!;
+    expect(b.env).toEqual({
+      OPENCODE_PROVIDER: 'openai',
+      OPENCODE_BASE_URL: 'http://192.0.2.44:8000/v1',
+      OPENCODE_MODEL: 'openai/deepseek-ai/DeepSeek-V4-Flash-0731',
+      OPENCODE_SMALL_MODEL: 'openai/deepseek-ai/DeepSeek-V4-Flash-0731',
+      OPENCODE_MODEL_CONTEXT_LIMIT: '262144',
+      OPENCODE_MODEL_OUTPUT_LIMIT: '32768',
+      OPENCODE_MODEL_INPUT_MODALITIES: 'text',
+    });
+    // No bypass: the gateway adds the key.
+    expect(b.proxyHost).toBeNull();
+  });
+
   it('maps a cloud model to the router at /v1, with its provider cap', () => {
     const b = openCodeBackendEnv({
       kind: 'openai-compatible',
@@ -162,5 +182,27 @@ describe('hostReachableUrl', () => {
     expect(hostReachableUrl('http://host.docker.internal:4000/v1')).toBe('http://127.0.0.1:4000/v1');
     expect(hostReachableUrl('http://host.docker.internal.evil.com')).toBe('http://host.docker.internal.evil.com');
     expect(hostReachableUrl('http://192.0.2.90:11434')).toBe('http://192.0.2.90:11434');
+  });
+});
+
+describe('a keyed OpenAI-compatible server (credential_ref)', () => {
+  const vllm = {
+    kind: 'openai-compatible',
+    endpoint: 'http://100.96.0.10:8000/v1',
+    model_id: 'nvidia/GLM-5.3-Flash-FP4-Local',
+    credential_ref: 'spark-vllm',
+  } as never;
+
+  it('goes through the gateway (no NO_PROXY), so OneCLI adds its key', () => {
+    const env = envForModel(vllm);
+    expect(env.ANTHROPIC_BASE_URL).toBe('http://100.96.0.10:8000');
+    expect(env.ANTHROPIC_MODEL).toBe('nvidia/GLM-5.3-Flash-FP4-Local');
+    expect(env.NO_PROXY).toBeUndefined();
+    expect(env.no_proxy).toBeUndefined();
+  });
+
+  it('an unkeyed one still bypasses the gateway, as before', () => {
+    const env = envForModel({ ...(vllm as object), credential_ref: null } as never);
+    expect(env.NO_PROXY).toBe('100.96.0.10');
   });
 });

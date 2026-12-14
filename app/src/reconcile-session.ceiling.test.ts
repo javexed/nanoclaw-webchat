@@ -117,14 +117,14 @@ describe('reconcile — absolute ceiling', () => {
 
   it('logs an idle reap at info, not as a warning', async () => {
     await ceilingPass(1, false);
-    expect(log.info).toHaveBeenCalledWith('Reaping idle container past absolute ceiling', expect.any(Object));
+    expect(log.info).toHaveBeenCalledWith('Stopping idle container past absolute ceiling', expect.any(Object));
     expect(vi.mocked(log.warn).mock.calls.some(([m]) => String(m).includes('absolute ceiling'))).toBe(false);
   });
 
   it('still warns when the kill interrupts a turn in flight', async () => {
     await ceilingPass(1, true);
     expect(log.warn).toHaveBeenCalledWith('Killing container past absolute ceiling', expect.any(Object));
-    expect(vi.mocked(log.info).mock.calls.some(([m]) => String(m).includes('Reaping idle'))).toBe(false);
+    expect(vi.mocked(log.info).mock.calls.some(([m]) => String(m).includes('Stopping idle'))).toBe(false);
   });
 
   it('still clears a continuation after two stuck turns with no output', async () => {

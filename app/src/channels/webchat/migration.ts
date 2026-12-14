@@ -1645,6 +1645,20 @@ export const moduleWebchatWorkloadSleep: Migration = {
  * in place (nothing reads them); runner_egress_allowlist is the install-wide
  * network allowlist and is still used.
  */
+/** Automatic moves (workloads/move.ts): when a stack last moved, a lost worker, and where old copies may remain. */
+export const moduleWebchatWorkloadMoves: Migration = {
+  version: 244,
+  name: 'webchat-workload-moves',
+  async up(db) {
+    await db.exec(`
+      ALTER TABLE workloads ADD COLUMN moved_at INTEGER;
+      ALTER TABLE workloads ADD COLUMN lost_at INTEGER;
+      ALTER TABLE workloads ADD COLUMN restore_asked_at INTEGER;
+      ALTER TABLE workloads ADD COLUMN left_on TEXT;
+    `);
+  },
+};
+
 export const moduleWebchatDropRunners: Migration = {
   version: 242,
   name: 'webchat-drop-runners',
@@ -1655,5 +1669,21 @@ export const moduleWebchatDropRunners: Migration = {
       DROP INDEX IF EXISTS idx_webchat_runner_machines_user;
       DROP TABLE IF EXISTS webchat_runner_machines;
     `);
+  },
+};
+
+/**
+ * Per-model reasoning effort (both optional). agent_effort: the default an
+ * agent on this model runs at (Claude Code's effortLevel; the agent's own
+ * effort outranks it). quick_effort: the reasoning_effort sent on short
+ * one-shot calls (approval pre-judge, agent drafter), since servers disagree on
+ * the values: Ollama wants "none", GLM on vLLM only "low"/"high".
+ */
+export const moduleWebchatModelEffort: Migration = {
+  version: 243,
+  name: 'webchat-model-effort',
+  async up(db) {
+    await db.exec(`ALTER TABLE webchat_models ADD COLUMN agent_effort TEXT;`);
+    await db.exec(`ALTER TABLE webchat_models ADD COLUMN quick_effort TEXT;`);
   },
 };

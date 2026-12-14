@@ -54,15 +54,18 @@ import {
 } from './egress.js';
 import { requireWorkloads } from './preflight.js';
 import { confinedBuildsOn } from './settings.js';
+import { deleteAllSecrets, hasSecrets } from './secrets.js';
 import { registerDeployBusy, wakeWorkload } from './sleep.js';
 import { translateCompose } from './translate.js';
 import {
   approvedEgress,
+  contextDigest,
   decodeApproved,
   dockerfileOf,
   encodeApproved,
   hashArgs,
   hashText,
+  serviceSpec,
   stackShape,
   type Approved,
   type StackShape,
@@ -73,6 +76,7 @@ import {
   findWorkload,
   insertWorkload,
   listWorkloads,
+  markServingWhileDeploying,
   noteBuild,
   quotaFor,
   updateWorkload,
@@ -219,7 +223,8 @@ export async function checkWorkload(
     );
     if (full) throw new Error(full);
   }
-  const shape = await stackShape(dir, r.stack, resolver, approved);
+  // A stack holding secrets is pinned whole (shape.ts): its services' specs and build files.
+  const shape = await stackShape(dir, r.stack, resolver, approved, { pinAll: !!existing && hasSecrets(existing.id) });
   // The pin covers what runs: the translated file, so an included file or .env changed later needs a new card.
   return {
     text,
@@ -305,6 +310,9 @@ async function buildService(
     throw new Error(`${name}: the Dockerfile changed since the approval: run \`ncl workloads up\` for a new card`);
   if (hashArgs(b.args) !== want.args)
     throw new Error(`${name}: the build args changed since the approval: run \`ncl workloads up\` for a new card`);
+  // A stack holding secrets: every file built from must be the approved ones, checked in the copy.
+  if (want.files && contextDigest(context, '.') !== want.files)
+    throw new Error(`${name}: its build files changed since the approval: run \`ncl workloads up\` for a new card`);
   await buildImage(
     builder,
     { context, dockerfile: dfRel, target: b.target ? String(b.target) : undefined, args: b.args },
@@ -365,18 +373,32 @@ export async function oneDeployAtATime<T>(agentGroupId: string, name: string, ru
   }
 }
 
-async function deploy(w: Workload, agentGroupId: string): Promise<Workload> {
+/**
+ * `move` (move.ts): the stack comes up on a node it did not run on, so
+ * nothing is serving meanwhile, and a failure is recorded as one (the move
+ * puts it back). `restore`: the containers are created, the backup's volumes
+ * put in, and only then started. `start` false leaves it stopped.
+ */
+export interface DeployOpts {
+  move?: boolean;
+  restore?: string;
+  start?: boolean;
+}
+
+async function deploy(w: Workload, agentGroupId: string, opts: DeployOpts = {}): Promise<Workload> {
   inFlight.add(w.id);
   try {
-    return await deployOnce(w, agentGroupId);
+    return await deployOnce(w, agentGroupId, opts);
   } finally {
     inFlight.delete(w.id);
+    markServingWhileDeploying(w.id, false);
     // A failed deploy, or one that dropped its egress, gives the listener up when nothing else of the agent needs it.
     await releaseEgress(agentGroupId);
   }
 }
 
-async function deployOnce(w: Workload, agentGroupId: string): Promise<Workload> {
+async function deployOnce(w: Workload, agentGroupId: string, opts: DeployOpts = {}): Promise<Workload> {
+  const start = opts.start !== false;
   requireWorkloads();
   const approved = decodeApproved(w.approvedShape);
   if (!approved) throw new Error(`${w.name} has no approval on record: run \`ncl workloads up\``);
@@ -389,6 +411,7 @@ async function deployOnce(w: Workload, agentGroupId: string): Promise<Workload> 
     if (refused) throw new Error(`${w.name} runs on a worker, and ${refused}; ask an owner`);
     await sizeWorkerSlice(w.node, availableOn(m));
   }
+  if (hasSecrets(w.id)) secretsRefusal(w, approved);
   // Checked again from the approved record: the switch may be off since the card, and a worker has no proxy.
   const egressPort = Object.keys(approvedEgress(approved)).length ? requireWorkloadEgress() : null;
   if (egressPort !== null && remote)
@@ -406,6 +429,11 @@ async function deployOnce(w: Workload, agentGroupId: string): Promise<Workload> 
     w.addresses,
     taken,
   );
+  // A running stack keeps serving while the new version builds: its containers
+  // answer until `compose up` swaps them, and a build that fails leaves them be.
+  const wasRunning = w.state === 'running' && !opts.move;
+  let swapping = false;
+  markServingWhileDeploying(w.id, wasRunning);
   w = await updateWorkload(w.id, { addresses, state: 'deploying', lastError: null, asleepAt: null });
   try {
     const builds = Object.keys(w.stack.compose.services).filter((n) => w.stack.compose.services[n].build !== undefined);
@@ -427,11 +455,24 @@ async function deployOnce(w: Workload, agentGroupId: string): Promise<Workload> 
       // An image may not carry NanoClaw's labels (they mark agent containers), whatever its Dockerfile says.
       await refuseReservedImageLabels(Object.values(images));
     }
-    await compose(w, ['up', '-d', '--remove-orphans', '--no-build', '--pull', 'never'], 600_000);
+    swapping = true;
+    const up = (mode: string) => ['up', mode, '--remove-orphans', '--no-build', '--pull', 'never'];
+    if (opts.restore) {
+      await compose(w, up('--no-start'), 600_000);
+      await restoreVolumes(w, opts.restore);
+      if (start) await compose(w, ['start'], 300_000);
+    } else await compose(w, up(start ? '-d' : '--no-start'), 600_000);
     await pruneOldImages(w);
   } catch (err) {
     audit({ type: 'workload.deploy', actor: actor(agentGroupId), effect: 'failed', detail: { workload: w.id } });
-    return updateWorkload(w.id, { state: 'failed', lastError: String((err as Error).message ?? err).slice(-2000) });
+    const why = String((err as Error).message ?? err);
+    // Nothing was swapped: the previous version is still up and stays served.
+    if (wasRunning && !swapping)
+      return updateWorkload(w.id, {
+        state: 'running',
+        lastError: `not deployed, the previous version is still running: ${why}`.slice(-2000),
+      });
+    return updateWorkload(w.id, { state: 'failed', lastError: why.slice(-2000) });
   }
   // On a worker the agent reaches its stack through its proxy over the link (index.ts).
   if (!remote) await joinAgentContainers(agentGroupId, network).catch(() => 0);
@@ -439,9 +480,60 @@ async function deployOnce(w: Workload, agentGroupId: string): Promise<Workload> 
     type: 'workload.deploy',
     actor: actor(agentGroupId),
     effect: 'allow',
-    detail: { workload: w.id, memoryMb: w.memoryMb, shape: approved.hash, node: w.node },
+    detail: {
+      workload: w.id,
+      memoryMb: w.memoryMb,
+      shape: approved.hash,
+      node: w.node,
+      ...(opts.restore ? { restored: opts.restore } : {}),
+    },
   });
-  return updateWorkload(w.id, { state: 'running' });
+  return updateWorkload(w.id, { state: start ? 'running' : 'stopped' });
+}
+
+/** For moves (move.ts): bring a stack up on the node already recorded for it, from a backup when given. */
+export const deployOnNode = (w: Workload, opts: Omit<DeployOpts, 'move'> = {}): Promise<Workload> =>
+  oneDeployAtATime(w.agentGroupId, w.name, () => deploy(w, w.agentGroupId, { ...opts, move: true }));
+
+/**
+ * Would a deploy of the stack on record build what was approved? Each build's
+ * Dockerfile and args, and with secrets its files, as the agent's folder has
+ * them now. A move checks this first, so it never rebuilds something new.
+ */
+export async function buildsStillApproved(w: Workload): Promise<boolean> {
+  const approved = decodeApproved(w.approvedShape);
+  if (!approved) return false;
+  const dir = await groupDir(w.agentGroupId);
+  for (const [name, svc] of Object.entries(w.stack.compose.services)) {
+    if (svc.build === undefined) continue;
+    const b = typeof svc.build === 'string' ? { context: svc.build } : (svc.build as Record<string, unknown>);
+    const want = approved.services[name];
+    const ctx = String(b.context ?? '.');
+    const df = path.join(ctx, dockerfileOf(b));
+    const text = isPlainFile(dir, df) ? readNoFollow(dir, df) : null;
+    if (!want?.dockerfile || text === null || hashText(text) !== want.dockerfile) return false;
+    if (hashArgs(b.args) !== want.args) return false;
+    if (want.files && contextDigest(dir, ctx) !== want.files) return false;
+  }
+  return true;
+}
+
+/**
+ * A stack holding secrets runs only what an owner approved with them: each
+ * service's spec and each build's files pinned (shape.ts), and on central
+ * only (a worker gets no secrets). Throws why not. A secret set after the
+ * approval leaves the pins missing, so the next deploy needs a new card.
+ */
+export function secretsRefusal(w: Workload, approved: Approved): void {
+  if (w.node !== LOCAL_NODE)
+    throw new Error(`${w.name} has secrets, which run on central only, and it runs on a worker; ask an owner`);
+  for (const [name, svc] of Object.entries(w.stack.compose.services)) {
+    const want = approved.services[name];
+    if (!want?.spec || want.spec !== serviceSpec(svc) || (svc.build !== undefined && !want.files))
+      throw new Error(
+        `${w.name} has secrets, and ${name} is not what was approved with them: run \`ncl workloads up\` for a new card`,
+      );
+  }
 }
 
 /**
@@ -509,7 +601,7 @@ async function redeployWorkloadNow(agentGroupId: string, name: string, file: str
   const { text, stack, shape } = await checkWorkload(agentGroupId, name, file, approved);
   if (!approved || shape.hash !== approved.hash)
     throw new Error(
-      `the images, Dockerfiles, build args or capabilities changed since the approval: use \`ncl workloads up\` (needs an approval)`,
+      `the images, Dockerfiles, build args or capabilities${hasSecrets(existing.id) ? ' (or, as it holds secrets, its services or build files)' : ''} changed since the approval: use \`ncl workloads up\` (needs an approval)`,
     );
   if (stack.total.memoryMb > existing.approvedMemoryMb || stack.total.cpus > existing.approvedCpus)
     throw new Error(
@@ -684,6 +776,7 @@ export async function deleteWorkload(agentGroupId: string, name: string): Promis
       throw new Error(`could not remove ${name}: ${String((err as Error).message).slice(-500)}`);
     });
   await removeWorkloadFiles(w);
+  deleteAllSecrets(w.id);
   audit({ type: 'workload.delete', actor: actor(agentGroupId), effect: 'allow', detail: { workload: w.id } });
   const gone = await updateWorkload(w.id, { state: 'deleted' });
   await releaseEgress(agentGroupId);

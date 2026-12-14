@@ -1,8 +1,16 @@
 diff --git a/src/modules/agent-to-agent/agent-route.test.ts b/src/modules/agent-to-agent/agent-route.test.ts
-index 9cf89ab4..88c57020 100644
+index 9cf89ab4..57964623 100644
 --- a/src/modules/agent-to-agent/agent-route.test.ts
 +++ b/src/modules/agent-to-agent/agent-route.test.ts
-@@ -277,6 +277,37 @@ describe('routeAgentMessage return-path', () => {
+@@ -13,6 +13,7 @@ import { createSession, updateSession } from '../../db/sessions.js';
+ import { inboundDbPath } from '../../mailbox/sqlite/paths.js';
+ import { initSessionFolder, sessionDir, writeSessionMessage } from '../../session-manager.js';
+ import type { Session } from '../../types.js';
++import { registerA2aSessionOwnership } from './session-ownership.js';
+ 
+ vi.mock('../../container-runner.js', () => ({
+   wakeContainer: vi.fn().mockResolvedValue(undefined),
+@@ -277,6 +278,37 @@ describe('routeAgentMessage return-path', () => {
      expect(s2Rows).toHaveLength(0);
    });
  
@@ -40,3 +48,112 @@ index 9cf89ab4..88c57020 100644
    it('fallback: a2a with no in_reply_to falls through to newest-session lookup', async () => {
      // No prior conversation. B initiates an a2a to A out of the blue.
      await routeAgentMessage(
+@@ -727,3 +759,108 @@ describe('routeAgentMessage return-path', () => {
+     expect(fs.readFileSync(targetPath, 'utf-8')).toBe('legit-bytes');
+   });
+ });
++
++describe('routeAgentMessage with per-person sessions', () => {
++  // Lumen (L) and Spark (S) in one room. Each has a common session; Johannes
++  // and Sean each have their own session with both. Sean's Spark session is
++  // the NEWEST, which is where unowned routing used to land everything.
++  const L = 'ag-L';
++  const S = 'ag-S';
++  const J = 'webchat:j@x';
++  const SEAN = 'webchat:s@x';
++  const mk = (id: string, agent: string, thread: string | null, created: string): Session => ({
++    id,
++    agent_group_id: agent,
++    messaging_group_id: null,
++    thread_id: thread,
++    agent_provider: null,
++    status: 'active',
++    container_status: 'stopped',
++    last_active: null,
++    created_at: created,
++  });
++  const lCommon = mk('L-common', L, null, '2026-01-01T00:00:00.000Z');
++  const lJ = mk('L-j', L, `${J}::main`, '2026-01-02T00:00:00.000Z');
++  const sCommon = mk('S-common', S, null, '2026-01-01T00:00:00.000Z');
++  const sJ = mk('S-j', S, `${J}::main`, '2026-01-02T00:00:00.000Z');
++  const sSean = mk('S-sean', S, `${SEAN}::main`, '2026-01-03T00:00:00.000Z');
++  // Who has their own session with Spark (the router's decision, stubbed).
++  let enrolledOnSpark = new Set<string>([J, SEAN]);
++
++  beforeEach(async () => {
++    if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true });
++    fs.mkdirSync(TEST_DIR, { recursive: true });
++    await runMigrations(await initTestDb());
++    await createAgentGroup({ id: L, name: 'L', folder: 'l', agent_provider: null, created_at: now() });
++    await createAgentGroup({ id: S, name: 'S', folder: 's', agent_provider: null, created_at: now() });
++    for (const x of [lCommon, lJ, sCommon, sJ, sSean]) {
++      await createSession(x);
++      initSessionFolder(x.agent_group_id, x.id);
++    }
++    for (const [from, to, name] of [
++      [L, S, 's'],
++      [S, L, 'l'],
++    ])
++      await createDestination({
++        agent_group_id: from,
++        local_name: name,
++        target_type: 'agent',
++        target_id: to,
++        created_at: now(),
++      });
++    enrolledOnSpark = new Set([J, SEAN]);
++    const ownerOf = (x: Session) => (x.thread_id?.includes('::') ? x.thread_id.split('::')[0] : null);
++    registerA2aSessionOwnership({
++      ownerOf,
++      memberSession: async (target, owner) => {
++        if (target !== S || !enrolledOnSpark.has(owner)) return null;
++        return [sJ, sSean].find((x) => ownerOf(x) === owner) ?? null;
++      },
++    });
++  });
++
++  afterEach(async () => {
++    registerA2aSessionOwnership(null);
++    vi.restoreAllMocks();
++    await closeDb();
++    if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true });
++  });
++
++  const send = (id: string, to: string, from: Session, in_reply_to: string | null = null) =>
++    routeAgentMessage({ id, platform_id: to, content: JSON.stringify({ text: id }), in_reply_to }, from);
++  const got = (agent: string, x: Session) => readInbound(agent, x.id).map((r) => JSON.parse(r.content).text);
++
++  it("a person's message reaches the other agent in that person's session, and the reply comes back to it", async () => {
++    await send('j-asks', S, lJ);
++    expect(got(S, sJ)).toEqual(['j-asks']);
++    expect(got(S, sSean)).toEqual([]);
++    const asked = readInbound(S, sJ.id)[0].id;
++    await send('s-answers', L, sJ, asked);
++    expect(got(L, lJ)).toEqual(['s-answers']);
++    expect(got(L, lCommon)).toEqual([]);
++  });
++
++  it("the common session reaches the other agent's common session, never a member's, even after that member wrote to it", async () => {
++    // Sean's Spark session wrote to Lumen's common session first (the guess would follow it back).
++    await send('sean-spark-asks', L, sSean);
++    expect(got(L, lCommon)).toEqual(['sean-spark-asks']);
++    await send('lumen-new-message', S, lCommon);
++    expect(got(S, sCommon)).toEqual(['lumen-new-message']);
++    expect(got(S, sSean)).toEqual([]);
++  });
++
++  it("a reply still goes back to the conversation that asked, even a member's", async () => {
++    await send('sean-spark-asks', L, sSean);
++    const asked = readInbound(L, lCommon.id)[0].id;
++    await send('lumen-answers', S, lCommon, asked);
++    expect(got(S, sSean)).toEqual(['lumen-answers']);
++  });
++
++  it('a person with no session of their own on the other agent reaches its common session', async () => {
++    enrolledOnSpark = new Set([SEAN]);
++    await send('j-asks', S, lJ);
++    expect(got(S, sCommon)).toEqual(['j-asks']);
++    expect(got(S, sJ)).toEqual([]);
++    expect(got(S, sSean)).toEqual([]);
++  });
++});

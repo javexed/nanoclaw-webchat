@@ -106,11 +106,9 @@ setup/channels/whatsapp.test.ts
 setup/service.test.ts
     tests for the PATH fix
 setup/service.ts
-    (1) /snap/bin on the service PATH so snap CLIs (tailscale) resolve.
-    (2) report linger from `loginctl show-user` instead of assuming an
-    unprivileged `enable-linger` took (it fails without a polkit agent, so
-    sudo is tried too). The stale-docker-group handling this once carried is
-    upstream now.
+    /snap/bin on the service PATH so snap CLIs (tailscale) resolve. The
+    linger check (read back from `loginctl show-user`) and the stale-docker-group
+    handling this once carried are upstream now (#3798).
 src/drivers/docker-driver.ts
     when the socket exists but is forbidden, the boot banner names the docker
     group and the fix (`loginctl terminate-user`), not "ensure Docker is
@@ -176,9 +174,11 @@ src/host-sweep-grace.test.ts
 src/host-sweep.ts
     bloated-continuation self-heal + sweep hygiene
 src/modules/agent-to-agent/agent-route.test.ts
-    reproduction test for the a2a self-loop
+    reproduction test for the a2a self-loop; per-person session routing coverage
 src/modules/agent-to-agent/agent-route.ts
-    a2a self-loop guard (an error reply routed back to its own session floods the room)
+    a2a self-loop guard (an error reply routed back to its own session floods the room);
+    where sessions belong to people (an a2a session ownership is registered), the
+    target session is chosen by owned-route.ts so a message stays with its person
 src/modules/agent-to-agent/message-gate.test.ts
     self-loop guard coverage
 src/modules/approvals/response-handler.test.ts
@@ -206,9 +206,9 @@ src/reconcile-session.ts
     reconcile hook) if one ever exists, and must be dropped from any upstream PR
     made from this patch.
     a busy mailbox lock skips the session for one sweep instead of logging an error (mailbox-busy.ts)
-    an absolute-ceiling kill with no processing claims (an idle container) logs at info as a reap; a kill with claims open stays a warning
 src/router.ts
-    agent lifecycle gate (active/paused/archived) + prime negative-lookahead
+    agent lifecycle gate (active/paused/archived) + prime negative-lookahead;
+    the seam's turn-gate call also passes `wake` (see src/seam/session-hooks.ts)
 src/session-manager.attachments.test.ts
     coverage: hostPath attachments (large uploads staged by the adapter) reach
     the container inbox instead of being skipped silently
@@ -217,8 +217,17 @@ src/session-manager.ts
 src/templates/create-agent.test.ts
     test timeout for slow CI runners
 
-## PRODUCT — shrink via seam registries (55)
+## PRODUCT — shrink via seam registries (58)
 
+src/seam/session-hooks.ts
+    two additions to the seam's session hooks: turn gates are told whether the
+    delivery wakes the agent (`wake`; false = context only), so a gate may let
+    context through; and an optional session catch-up hook, run before a wake
+    turn the router writes itself, so a module can first add context rows the
+    session missed. Belongs in the seam; carried here until it moves.
+src/seam/routing-hooks.ts
+    vetoTurn passes `wake` to the gates, and reKeyedTurn runs the catch-up
+    hooks for a wake turn that is not re-keyed. Same seam move as above.
 src/providers/provider-container-registry.ts
     lacksMcpTools capability. NEGATIVE polarity on purpose: this registry is
     sparse (a provider with no host-side container needs never registers, and
@@ -297,8 +306,9 @@ container/agent-runner/src/cross-session-echo.test.ts
     secret intake points at the webchat Agents → Secrets UI, not the OneCLI dashboard;
     an access_restricted manage_url (an internal address) is never relayed
 .claude/skills/add-onecli/payload/container/skills/onecli-gateway/instructions.md
-    the resident note's one exception: never show an access_restricted manage_url;
-    a room admin grants access in Agents → Secrets
+    never show a credential_not_found secret_url or an access_restricted
+    manage_url (both internal addresses); a room admin grants access in
+    Agents → Secrets
 container/CLAUDE.md
     search conversations/ before saying there is no record of an earlier exchange
 container/agent-runner/src/config.ts
@@ -340,7 +350,8 @@ scripts/skill-conformance.test.ts
 src/channels/adapter.ts
     senderAgentGroupId for a2a loop-back attribution
 src/channels/channel-registry.ts
-    thread the producing session/agent through the adapter
+    thread the producing session/agent through the adapter, after upstream's
+    deliveryId (the seam's deliver() overload declares both)
 src/config.ts
     egress network named per install (installs sharing a daemon must not share a lockdown network); NANOCLAW_EGRESS_EXTRA_DEFAULTS for the allowlist
 src/container-config.ts
@@ -376,9 +387,18 @@ src/cli/dispatch.ts
     asks the approval words (registry.ts) for the held reply and for the
     approved outcome before its own text; insertions only, the original lines
     still run when no words are installed
+    one 'cli.command' audit line per state-changing ncl command (host or
+    agent caller, command, ok/failed, id args only; reads are skipped)
 src/cli/dispatch.test.ts
     tests for the precheck: refusal before a card, words above the full
-    command line, pinned args overriding the agent's own
+    command line, pinned args overriding the agent's own; the cli.command
+    audit line (ids only, reads skipped)
+src/modules/agent-to-agent/db/agent-destinations.ts
+    audit 'destination.add' / 'destination.remove' for every destination edge
+    (who can address whom). Actor 'system'; the caller's own audit line
+    (room.wire, cli.command) names the person or agent. Insertions only: the
+    bulk delete counts the rows first rather than reading the delete's result.
+    A seam hook on destination changes would retire it.
 src/modules/index.ts
     module barrel registrations, including approvals' expiry and words
 src/modules/typing/index.test.ts

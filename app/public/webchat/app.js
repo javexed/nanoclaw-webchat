@@ -441,6 +441,16 @@ async function apiJson(url, { method = "GET", body, headers } = {}) {
 	}
 	return data;
 }
+/**
+* A failed load's toast: what failed, and why — apiJson's message (the
+* server's error or the HTTP status), or the browser's reason when no response
+* arrived. A bare "Could not load" hides whether it was the network, the
+* session or the server.
+*/
+function loadErrorText(what, err) {
+	const why = err instanceof Error ? err.message : "";
+	return why ? `Could not load ${what}: ${why}` : `Could not load ${what}`;
+}
 // src/features/approval-card-text.ts
 /** The text the approver reads, or '' when the card has none. */
 function approvalCardText(a) {
@@ -489,8 +499,8 @@ var _hoisted_7$33 = {
 	key: 2,
 	class: "approval-details"
 };
-var _hoisted_8$24 = { class: "approval-payload" };
-var _hoisted_9$21 = {
+var _hoisted_8$25 = { class: "approval-payload" };
+var _hoisted_9$22 = {
 	key: 3,
 	class: "approval-decided",
 	role: "status"
@@ -596,8 +606,8 @@ var ApprovalCard_default = /* @__PURE__ */ defineComponent({
 					}, toDisplayString(c.flag), 11, _hoisted_4$59);
 				}), 128)), triageNote() ? (openBlock(), createElementBlock("span", _hoisted_5$48, toDisplayString(triageNote()), 1)) : createCommentVNode("", true)])) : createCommentVNode("", true),
 				cardText() ? (openBlock(), createElementBlock("p", _hoisted_6$42, toDisplayString(cardText()), 1)) : createCommentVNode("", true),
-				rawPayload() ? (openBlock(), createElementBlock("details", _hoisted_7$33, [_cache[3] || (_cache[3] = createElementVNode("summary", null, "Details", -1)), createElementVNode("pre", _hoisted_8$24, toDisplayString(payloadText(rawPayload())), 1)])) : createCommentVNode("", true),
-				unref(approvalDecided)[__props.approval.questionId] ? (openBlock(), createElementBlock("div", _hoisted_9$21, [unref(approvalDecided)[__props.approval.questionId] === "approve" ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [_cache[4] || (_cache[4] = createElementVNode("span", {
+				rawPayload() ? (openBlock(), createElementBlock("details", _hoisted_7$33, [_cache[3] || (_cache[3] = createElementVNode("summary", null, "Details", -1)), createElementVNode("pre", _hoisted_8$25, toDisplayString(payloadText(rawPayload())), 1)])) : createCommentVNode("", true),
+				unref(approvalDecided)[__props.approval.questionId] ? (openBlock(), createElementBlock("div", _hoisted_9$22, [unref(approvalDecided)[__props.approval.questionId] === "approve" ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [_cache[4] || (_cache[4] = createElementVNode("span", {
 					class: "btn-spinner",
 					"aria-hidden": "true"
 				}, null, -1)), _cache[5] || (_cache[5] = createTextVNode("Approved · working on it… ", -1))], 64)) : (openBlock(), createElementBlock(Fragment, { key: 1 }, [createTextVNode("Rejected")], 64))])) : askingReason.value ? (openBlock(), createElementBlock("form", {
@@ -1180,8 +1190,8 @@ var _hoisted_4$57 = { class: "thinking-elapsed" };
 var _hoisted_5$46 = ["aria-expanded"];
 var _hoisted_6$40 = { class: "bubble" };
 var _hoisted_7$31 = ["hidden"];
-var _hoisted_8$23 = ["hidden"];
-var _hoisted_9$20 = ["hidden"];
+var _hoisted_8$24 = ["hidden"];
+var _hoisted_9$21 = ["hidden"];
 var _hoisted_10$20 = ["hidden"];
 var _hoisted_11$15 = {
 	ref: "trace",
@@ -1267,7 +1277,7 @@ var ThinkingBubble_default = /* @__PURE__ */ defineComponent({
 				createElementVNode("div", {
 					class: "thinking-target",
 					hidden: !__props.turn.detail
-				}, toDisplayString(__props.turn.detail), 9, _hoisted_8$23),
+				}, toDisplayString(__props.turn.detail), 9, _hoisted_8$24),
 				createElementVNode("div", {
 					ref: "feed",
 					class: "thinking-feed",
@@ -1277,7 +1287,7 @@ var ThinkingBubble_default = /* @__PURE__ */ defineComponent({
 						key: l.key,
 						class: normalizeClass(l.fading ? "thinking-feed-line fading" : "thinking-feed-line")
 					}, toDisplayString(l.text), 3);
-				}), 128))], 8, _hoisted_9$20),
+				}), 128))], 8, _hoisted_9$21),
 				createElementVNode("div", {
 					class: "thinking-preview",
 					hidden: !__props.turn.preview
@@ -2747,12 +2757,12 @@ var _hoisted_6$39 = {
 	class: "file-name"
 };
 var _hoisted_7$30 = { class: "file-size" };
-var _hoisted_8$22 = [
+var _hoisted_8$23 = [
 	"href",
 	"download",
 	"aria-label"
 ];
-var _hoisted_9$19 = {
+var _hoisted_9$20 = {
 	key: 0,
 	class: "file-caption"
 };
@@ -2834,8 +2844,8 @@ var MessageBubble_default = /* @__PURE__ */ defineComponent({
 					title: DOWNLOAD_TITLE,
 					"aria-label": `${DOWNLOAD_TITLE} ${__props.row.file.filename}`,
 					innerHTML: DOWNLOAD
-				}, null, 8, _hoisted_8$22)
-			])]), __props.row.caption ? (openBlock(), createElementBlock("div", _hoisted_9$19, toDisplayString(__props.row.caption), 1)) : createCommentVNode("", true)], 512)) : __props.row.html ? (openBlock(), createElementBlock("div", {
+				}, null, 8, _hoisted_8$23)
+			])]), __props.row.caption ? (openBlock(), createElementBlock("div", _hoisted_9$20, toDisplayString(__props.row.caption), 1)) : createCommentVNode("", true)], 512)) : __props.row.html ? (openBlock(), createElementBlock("div", {
 				key: 1,
 				ref: bind,
 				class: "bubble",
@@ -3050,11 +3060,11 @@ var _hoisted_6$38 = {
 	class: "approval-inroom-note resolved"
 };
 var _hoisted_7$29 = ["disabled"];
-var _hoisted_8$21 = {
+var _hoisted_8$22 = {
 	key: 2,
 	class: "approval-inroom-note resolved"
 };
-var _hoisted_9$18 = {
+var _hoisted_9$19 = {
 	key: 3,
 	class: "approval-inroom-note resolved"
 };
@@ -3155,7 +3165,7 @@ var SkillDraftCard_default = /* @__PURE__ */ defineComponent({
 				busy: undoing.value,
 				label: UNDO$1,
 				"busy-label": UNDOING
-			}, null, 8, ["busy"])], 8, _hoisted_7$29)])) : unref(draftAction)[__props.draftId]?.phase === "undone" ? (openBlock(), createElementBlock("div", _hoisted_8$21, " ↩ " + toDisplayString(unref(draftAction)[__props.draftId].name) + " — undone ", 1)) : __props.resolved ? (openBlock(), createElementBlock("div", _hoisted_9$18, toDisplayString(__props.status === "kept" ? `✅ ${__props.title} — kept` : `🗑 ${__props.title} — discarded`), 1)) : (openBlock(), createElementBlock("div", _hoisted_10$18, [
+			}, null, 8, ["busy"])], 8, _hoisted_7$29)])) : unref(draftAction)[__props.draftId]?.phase === "undone" ? (openBlock(), createElementBlock("div", _hoisted_8$22, " ↩ " + toDisplayString(unref(draftAction)[__props.draftId].name) + " — undone ", 1)) : __props.resolved ? (openBlock(), createElementBlock("div", _hoisted_9$19, toDisplayString(__props.status === "kept" ? `✅ ${__props.title} — kept` : `🗑 ${__props.title} — discarded`), 1)) : (openBlock(), createElementBlock("div", _hoisted_10$18, [
 				createElementVNode("div", _hoisted_11$14, [createElementVNode("span", _hoisted_12$12, toDisplayString(__props.title), 1), __props.agentName ? (openBlock(), createBlock(OriginBadge_default, {
 					key: 0,
 					origin: {
@@ -3481,11 +3491,11 @@ var _hoisted_5$42 = {
 };
 var _hoisted_6$37 = { class: "approval-payload" };
 var _hoisted_7$28 = ["data-message-id"];
-var _hoisted_8$20 = {
+var _hoisted_8$21 = {
 	key: 0,
 	class: "approval-notice-done"
 };
-var _hoisted_9$17 = ["disabled", "onClick"];
+var _hoisted_9$18 = ["disabled", "onClick"];
 var _hoisted_10$17 = {
 	key: 2,
 	class: "approval-error"
@@ -3549,13 +3559,13 @@ var Transcript_default = /* @__PURE__ */ defineComponent({
 					"data-message-id": row.id || ""
 				}, [createElementVNode("div", { class: normalizeClass(["approval-inroom-note approval-notice", row.notice.kind]) }, [
 					createElementVNode("span", null, toDisplayString(row.notice.text), 1),
-					row.notice.resentByName ? (openBlock(), createElementBlock("span", _hoisted_8$20, "Sent again by " + toDisplayString(row.notice.resentByName), 1)) : row.notice.kind === "expired" ? (openBlock(), createElementBlock("button", {
+					row.notice.resentByName ? (openBlock(), createElementBlock("span", _hoisted_8$21, "Sent again by " + toDisplayString(row.notice.resentByName), 1)) : row.notice.kind === "expired" ? (openBlock(), createElementBlock("button", {
 						key: 1,
 						type: "button",
 						class: "btn btn-secondary",
 						disabled: unref(approvalBusy).has(`resend:${row.notice.questionId}`) || void 0,
 						onClick: ($event) => unref(resendApproval)(row.notice.questionId)
-					}, "Send again", 8, _hoisted_9$17)) : createCommentVNode("", true),
+					}, "Send again", 8, _hoisted_9$18)) : createCommentVNode("", true),
 					unref(approvalErrors)[`resend:${row.notice.questionId}`] ? (openBlock(), createElementBlock("span", _hoisted_10$17, toDisplayString(unref(approvalErrors)[`resend:${row.notice.questionId}`]), 1)) : createCommentVNode("", true)
 				], 2)], 8, _hoisted_7$28)) : row.kind === "draft" ? (openBlock(), createElementBlock("div", {
 					key: 4,
@@ -5157,11 +5167,11 @@ var _hoisted_7$25 = {
 	key: 1,
 	class: "skill-badge secret-scope skill-badge-user"
 };
-var _hoisted_8$19 = {
+var _hoisted_8$20 = {
 	key: 0,
 	class: "skill-desc"
 };
-var _hoisted_9$16 = ["onClick"];
+var _hoisted_9$17 = ["onClick"];
 var _hoisted_10$16 = ["onClick"];
 var REMOVE$5 = "Remove";
 var UPDATE$1 = "Update";
@@ -5213,11 +5223,11 @@ var AgentSecretList_default = /* @__PURE__ */ defineComponent({
 						return openBlock(), createElementBlock("li", {
 							key: r.key,
 							class: "skill-source-row secret-row"
-						}, [createElementVNode("div", _hoisted_4$44, [createElementVNode("div", _hoisted_5$37, [createElementVNode("span", null, toDisplayString(r.host), 1), r.reach === "other" ? (openBlock(), createElementBlock("span", _hoisted_6$33, toDisplayString(r.ownerLabel), 1)) : r.reach === "mine" ? (openBlock(), createElementBlock("span", _hoisted_7$25, toDisplayString(MINE))) : createCommentVNode("", true)]), r.note ? (openBlock(), createElementBlock("span", _hoisted_8$19, toDisplayString(r.note), 1)) : createCommentVNode("", true)]), r.canRemove ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [createElementVNode("button", {
+						}, [createElementVNode("div", _hoisted_4$44, [createElementVNode("div", _hoisted_5$37, [createElementVNode("span", null, toDisplayString(r.host), 1), r.reach === "other" ? (openBlock(), createElementBlock("span", _hoisted_6$33, toDisplayString(r.ownerLabel), 1)) : r.reach === "mine" ? (openBlock(), createElementBlock("span", _hoisted_7$25, toDisplayString(MINE))) : createCommentVNode("", true)]), r.note ? (openBlock(), createElementBlock("span", _hoisted_8$20, toDisplayString(r.note), 1)) : createCommentVNode("", true)]), r.canRemove ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [createElementVNode("button", {
 							class: "btn btn-secondary",
 							type: "button",
 							onClick: ($event) => props.onUpdate(r)
-						}, toDisplayString(UPDATE$1), 8, _hoisted_9$16), createElementVNode("button", {
+						}, toDisplayString(UPDATE$1), 8, _hoisted_9$17), createElementVNode("button", {
 							class: "btn btn-danger",
 							type: "button",
 							onClick: ($event) => props.onRemove(r)
@@ -5315,8 +5325,8 @@ var _hoisted_6$32 = {
 	class: "skill-desc"
 };
 var _hoisted_7$24 = { class: "secret-actions" };
-var _hoisted_8$18 = ["disabled", "onClick"];
-var _hoisted_9$15 = ["onClick"];
+var _hoisted_8$19 = ["disabled", "onClick"];
+var _hoisted_9$16 = ["onClick"];
 var _hoisted_10$15 = ["onClick"];
 var _hoisted_11$12 = ["onClick"];
 // src/features/AgentKeyList.vue
@@ -5393,7 +5403,7 @@ var AgentKeyList_default = /* @__PURE__ */ defineComponent({
 					type: "button",
 					disabled: !draft.value.trim() || saving.value,
 					onClick: ($event) => save(r.name)
-				}, toDisplayString(T.save), 9, _hoisted_8$18), createElementVNode("button", {
+				}, toDisplayString(T.save), 9, _hoisted_8$19), createElementVNode("button", {
 					class: "btn btn-secondary",
 					type: "button",
 					onClick: _cache[2] || (_cache[2] = ($event) => editing.value = null)
@@ -5407,7 +5417,7 @@ var AgentKeyList_default = /* @__PURE__ */ defineComponent({
 						class: "btn btn-secondary",
 						type: "button",
 						onClick: ($event) => props.onRotate(r)
-					}, toDisplayString(T.rotate), 9, _hoisted_9$15)) : createCommentVNode("", true),
+					}, toDisplayString(T.rotate), 9, _hoisted_9$16)) : createCommentVNode("", true),
 					createElementVNode("button", {
 						class: "btn btn-secondary",
 						type: "button",
@@ -5837,7 +5847,7 @@ var _hoisted_6$28 = {
 	class: "perms-you-tag"
 };
 var _hoisted_7$23 = { class: "perms-user-id-sub" };
-var _hoisted_8$17 = { class: "perms-user-summary" };
+var _hoisted_8$18 = { class: "perms-user-summary" };
 var NO_USERS = "No users yet — anyone who authenticates will appear here.";
 var NO_MATCH$2 = "No users match.";
 // src/features/PermsUserList.vue
@@ -5889,7 +5899,7 @@ var PermsUserList_default = /* @__PURE__ */ defineComponent({
 				}), [
 					createElementVNode("div", _hoisted_4$38, [createElementVNode("span", _hoisted_5$32, toDisplayString(unref(userDisplayName)(u)), 1), u.id === unref(permsMyUserId) ? (openBlock(), createElementBlock("span", _hoisted_6$28, "YOU")) : createCommentVNode("", true)]),
 					createElementVNode("div", _hoisted_7$23, toDisplayString(u.id), 1),
-					createElementVNode("div", _hoisted_8$17, toDisplayString(unref(userRoleSummary)(u)), 1)
+					createElementVNode("div", _hoisted_8$18, toDisplayString(unref(userRoleSummary)(u)), 1)
 				], 16, _hoisted_3$46);
 			}), 128));
 		};
@@ -6456,14 +6466,14 @@ var _hoisted_6$27 = [
 	"disabled"
 ];
 var _hoisted_7$22 = ["title"];
-var _hoisted_8$16 = [
+var _hoisted_8$17 = [
 	"aria-checked",
 	"aria-label",
 	"data-approval",
 	"disabled",
 	"onClick"
 ];
-var _hoisted_9$14 = {
+var _hoisted_9$15 = {
 	key: 0,
 	class: "setting-hint"
 };
@@ -6576,9 +6586,9 @@ var McpHardening_default = /* @__PURE__ */ defineComponent({
 							"data-approval": t.name,
 							disabled: !unref(isWorkspaceAdminView) || void 0,
 							onClick: ($event) => toggleCard(t.name)
-						}, null, 10, _hoisted_8$16), createTextVNode(" " + toDisplayString(CARD))])]);
+						}, null, 10, _hoisted_8$17), createTextVNode(" " + toDisplayString(CARD))])]);
 					}), 128))]),
-					cards.value.size && !s.value.auth ? (openBlock(), createElementBlock("p", _hoisted_9$14, toDisplayString(CARD_OPEN))) : createCommentVNode("", true),
+					cards.value.size && !s.value.auth ? (openBlock(), createElementBlock("p", _hoisted_9$15, toDisplayString(CARD_OPEN))) : createCommentVNode("", true),
 					unref(isWorkspaceAdminView) ? (openBlock(), createElementBlock("button", {
 						key: 1,
 						type: "button",
@@ -7375,18 +7385,20 @@ async function loadRoomThreads(roomId) {
 	}
 }
 async function loadThreadList(roomId) {
+	let threads;
 	try {
-		const threads = await apiJson(`/api/rooms/${encodeURIComponent(roomId)}/threads`);
-		if (roomId !== state.currentRoom) return;
-		const list = Array.isArray(threads) ? threads : [];
-		state.threadCache.set(roomId, list);
-		for (const t of list) syncUnread(state.threadUnread, t.thread_id, t.unread, t.unread_count, t.thread_id === state.currentThread);
-		updateThreadSyncControls();
+		threads = await apiJson(`/api/rooms/${encodeURIComponent(roomId)}/threads`);
 	} catch (err) {
 		if (roomId !== state.currentRoom) return;
 		state.threadCache.set(roomId, []);
-		if (err?.status !== 404) showToast("Could not load threads", { kind: "error" });
+		if (err?.status !== 404) showToast(loadErrorText("threads", err), { kind: "error" });
+		return;
 	}
+	if (roomId !== state.currentRoom) return;
+	const list = Array.isArray(threads) ? threads : [];
+	state.threadCache.set(roomId, list);
+	for (const t of list) syncUnread(state.threadUnread, t.thread_id, t.unread, t.unread_count, t.thread_id === state.currentThread);
+	updateThreadSyncControls();
 }
 function openThread(threadId) {
 	if (!state.currentRoom || threadId === state.currentThread) return;
@@ -7686,11 +7698,11 @@ var _hoisted_6$25 = {
 	class: "unread-badge thread-unread"
 };
 var _hoisted_7$20 = ["onClick", "innerHTML"];
-var _hoisted_8$15 = {
+var _hoisted_8$16 = {
 	key: 3,
 	class: "thread-menu"
 };
-var _hoisted_9$13 = ["onClick"];
+var _hoisted_9$14 = ["onClick"];
 var _hoisted_10$13 = ["onClick"];
 var RENAME = "Rename";
 var DELETE = "Delete";
@@ -7809,7 +7821,7 @@ var ThreadRows_default = /* @__PURE__ */ defineComponent({
 						"aria-label": NEW_THREAD$1,
 						onClick: _cache[0] || (_cache[0] = withModifiers((...args) => __props.onStartCreate && __props.onStartCreate(...args), ["stop"]))
 					}, toDisplayString(PLUS$1))) : createCommentVNode("", true),
-					__props.active && unref(openThreadMenuId) === t.thread_id ? (openBlock(), createElementBlock("div", _hoisted_8$15, [createElementVNode("button", { onClick: withModifiers(($event) => __props.onStartRename(t.thread_id), ["stop"]) }, toDisplayString(RENAME), 8, _hoisted_9$13), t.can_delete ?? unref(state).isOwnerView ? (openBlock(), createElementBlock("button", {
+					__props.active && unref(openThreadMenuId) === t.thread_id ? (openBlock(), createElementBlock("div", _hoisted_8$16, [createElementVNode("button", { onClick: withModifiers(($event) => __props.onStartRename(t.thread_id), ["stop"]) }, toDisplayString(RENAME), 8, _hoisted_9$14), t.can_delete ?? unref(state).isOwnerView ? (openBlock(), createElementBlock("button", {
 						key: 0,
 						class: "danger",
 						onClick: withModifiers(($event) => __props.onDelete(t.thread_id), ["stop"])
@@ -7860,8 +7872,8 @@ var _hoisted_7$19 = {
 	key: 2,
 	class: "unread-badge"
 };
-var _hoisted_8$14 = ["innerHTML"];
-var _hoisted_9$12 = {
+var _hoisted_8$15 = ["innerHTML"];
+var _hoisted_9$13 = {
 	key: 4,
 	class: "thread-list"
 };
@@ -8069,8 +8081,8 @@ var RoomList_default = /* @__PURE__ */ defineComponent({
 						class: "room-pin-indicator",
 						"aria-label": "Pinned",
 						innerHTML: unref(PIN_ICON)
-					}, null, 8, _hoisted_8$14)) : createCommentVNode("", true),
-					adding(room) ? (openBlock(), createElementBlock("div", _hoisted_9$12, [createVNode(ThreadNameInput_default, {
+					}, null, 8, _hoisted_8$15)) : createCommentVNode("", true),
+					adding(room) ? (openBlock(), createElementBlock("div", _hoisted_9$13, [createVNode(ThreadNameInput_default, {
 						"aria-label": `New thread in #${room.id}`,
 						onSubmit: (title) => __props.onCreateThread(room.id, title),
 						onCancel: __props.onCancelAddThread
@@ -9799,34 +9811,50 @@ var _hoisted_2$36 = [
 	"onClick",
 	"onKeydown"
 ];
-var _hoisted_3$33 = { class: "model-row-name" };
-var _hoisted_4$28 = {
-	key: 0,
-	class: "model-row-hint"
-};
+var _hoisted_3$33 = ["title", "aria-label"];
+var _hoisted_4$28 = { class: "model-row-name" };
 var _hoisted_5$25 = {
 	key: 1,
-	class: "model-row-host"
+	class: "model-row-hint"
 };
 var _hoisted_6$23 = {
 	key: 2,
+	class: "model-row-host"
+};
+var _hoisted_7$18 = {
+	key: 3,
 	class: "model-row-uses"
 };
-var _hoisted_7$18 = ["onClick"];
+var _hoisted_8$14 = ["onClick"];
+var _hoisted_9$12 = ["onClick"];
 var REMOVE_GLYPH$1 = "−";
 var EMPTY$8 = "No models selected yet — use + on a server below, or “Add model endpoint…” for anything else.";
 var DOWN$1 = "Unreachable";
+var LOAD = "Load";
 // src/features/ModelList.vue
 var ModelList_default = /* @__PURE__ */ defineComponent({
 	__name: "ModelList",
-	emits: ["pick", "remove"],
+	emits: [
+		"pick",
+		"remove",
+		"load"
+	],
 	setup(__props, { emit: __emit }) {
 		/**
 		* The model list, mounted into <ul id="model-list">. The − remove button disables itself
 		* through the event target, not per-row state: it is feedback for one in-flight request.
 		*/
 		const emit = __emit;
+		const SERVING = {
+			ready: "Loaded",
+			loading: "Loading",
+			off: "Not loaded"
+		};
 		const rows = computed(() => filterList(modelRows.value, agentFilter.value, (r) => `${r.title} ${r.host ?? ""}`));
+		function onLoad(ev, id) {
+			ev.stopPropagation();
+			emit("load", id, ev.currentTarget);
+		}
 		function onRemove(ev, id) {
 			ev.stopPropagation();
 			emit("remove", id, ev.currentTarget);
@@ -9843,22 +9871,35 @@ var ModelList_default = /* @__PURE__ */ defineComponent({
 					onKeydown: [withKeys(withModifiers(($event) => emit("pick", row.id), ["prevent"]), ["enter"]), withKeys(withModifiers(($event) => emit("pick", row.id), ["prevent"]), ["space"])]
 				}), [
 					createElementVNode("span", { class: normalizeClass(`model-kind-badge kind-${row.badgeKind}`) }, toDisplayString(row.badgeText), 3),
-					createElementVNode("span", _hoisted_3$33, toDisplayString(row.title), 1),
-					row.hint ? (openBlock(), createElementBlock("span", _hoisted_4$28, toDisplayString(row.hint), 1)) : row.host ? (openBlock(), createElementBlock("span", _hoisted_5$25, [row.healthKey && unref(hostHealth)[row.healthKey]?.status === "down" ? (openBlock(), createElementBlock("span", {
+					row.serving ? (openBlock(), createElementBlock("span", {
+						key: 0,
+						class: normalizeClass(`serve-dot ${row.serving}`),
+						role: "img",
+						title: SERVING[row.serving],
+						"aria-label": SERVING[row.serving]
+					}, null, 10, _hoisted_3$33)) : createCommentVNode("", true),
+					createElementVNode("span", _hoisted_4$28, toDisplayString(row.title), 1),
+					row.hint ? (openBlock(), createElementBlock("span", _hoisted_5$25, toDisplayString(row.hint), 1)) : row.host ? (openBlock(), createElementBlock("span", _hoisted_6$23, [row.healthKey && unref(hostHealth)[row.healthKey]?.status === "down" ? (openBlock(), createElementBlock("span", {
 						key: 0,
 						class: "host-dot down",
 						role: "img",
 						title: DOWN$1,
 						"aria-label": DOWN$1
 					})) : createCommentVNode("", true), createTextVNode(toDisplayString(row.host), 1)])) : createCommentVNode("", true),
-					row.uses > 0 ? (openBlock(), createElementBlock("span", _hoisted_6$23, toDisplayString(row.uses) + "×", 1)) : createCommentVNode("", true),
+					row.uses > 0 ? (openBlock(), createElementBlock("span", _hoisted_7$18, toDisplayString(row.uses) + "×", 1)) : createCommentVNode("", true),
+					row.canLoad ? (openBlock(), createElementBlock("button", {
+						key: 4,
+						type: "button",
+						class: "btn btn-ghost model-load-btn",
+						onClick: ($event) => onLoad($event, row.id)
+					}, toDisplayString(LOAD), 8, _hoisted_8$14)) : createCommentVNode("", true),
 					createElementVNode("button", {
 						type: "button",
 						class: "btn btn-ghost select-toggle on",
 						title: "Remove from selectable models",
 						"aria-label": "Remove from selectable models",
 						onClick: ($event) => onRemove($event, row.id)
-					}, toDisplayString(REMOVE_GLYPH$1), 8, _hoisted_7$18)
+					}, toDisplayString(REMOVE_GLYPH$1), 8, _hoisted_9$12)
 				], 16, _hoisted_2$36);
 			}), 128));
 		};
@@ -16053,7 +16094,7 @@ async function loadOllamaHostModels(host) {
 	}
 }
 function modelKindLabel(kind) {
-	return kind === "openai-compatible" ? "openai" : kind;
+	return kind === "openai-compatible" ? "server" : kind;
 }
 function isRouterBackendModel(m) {
 	if (m.kind !== "openai-compatible" || m.model_id === "auto") return false;
@@ -16096,6 +16137,26 @@ function mountModelList() {
 			if (selectedModelId.value === id && detail && !detail.hidden) closeModelDetail();
 			else openModelDetail(id);
 		},
+		onLoad: async (id, btn) => {
+			const model = allModels.value.find((m) => m.id === id);
+			if (!model) return;
+			const current = allModels.value.find((m) => m.serving === "ready" || m.serving === "loading");
+			if (!await showConfirmModal({
+				title: `Load ${model.name}`,
+				body: current ? `Agents on ${current.name} stop answering until it is loaded again. Loading takes about 10 minutes.` : "Loading takes about 10 minutes.",
+				confirmLabel: "Load",
+				destructive: true
+			})) return;
+			btn.disabled = true;
+			try {
+				await apiJson(`/api/models/${encodeURIComponent(id)}/load`, { method: "POST" });
+				showToast(`Loading ${model.name}`, { kind: "success" });
+				fetchModels();
+			} catch (err) {
+				showToast(String(err?.message || err), { kind: "error" });
+				btn.disabled = false;
+			}
+		},
 		onRemove: async (id, btn) => {
 			btn.disabled = true;
 			try {
@@ -16135,10 +16196,22 @@ function renderModels() {
 			healthKey: model.kind === "ollama" && model.endpoint ? model.endpoint.replace(/\/+$/, "") : null,
 			hint: isAuto ? "Manage in Auto routing →" : null,
 			uses: model.agents_assigned ?? 0,
-			active: model.id === selectedModelId.value
+			active: model.id === selectedModelId.value,
+			serving: model.serving ?? null,
+			canLoad: !!model.can_load
 		};
 	});
 	mountModelList();
+	watchLoading();
+}
+var loadingTimer = null;
+function watchLoading() {
+	const loading = allModels.value.some((m) => m.serving === "loading");
+	if (loading && !loadingTimer) loadingTimer = setInterval(() => void fetchModels(), 3e4);
+	if (!loading && loadingTimer) {
+		clearInterval(loadingTimer);
+		loadingTimer = null;
+	}
 }
 var modelUsageApp = null;
 function mountModelUsage() {
@@ -16175,6 +16248,9 @@ async function openModelDetail(id) {
 	$("#model-endpoint-label").hidden = model.kind !== "ollama";
 	$("#model-model-id").value = model.model_id;
 	$("#model-discover-select").hidden = true;
+	$("#model-effort-fields").hidden = model.kind === "anthropic" || !state.isOwnerView;
+	$("#model-agent-effort").value = model.agent_effort || "";
+	$("#model-quick-effort").value = model.quick_effort || "";
 	loadModelLiveFacts(model);
 	renderReachabilityPanel(model);
 	modelAssignees.value = (model.agents || []).map((a) => a.name);
@@ -16349,7 +16425,11 @@ function wireModelsPanel() {
 		const patch = {
 			name: ($("#model-name")?.value ?? "").trim(),
 			model_id: ($("#model-model-id")?.value ?? "").trim(),
-			endpoint: ($("#model-endpoint")?.value ?? "").trim() || null
+			endpoint: ($("#model-endpoint")?.value ?? "").trim() || null,
+			...$("#model-effort-fields")?.hidden ? {} : {
+				agent_effort: $("#model-agent-effort")?.value || null,
+				quick_effort: $("#model-quick-effort")?.value || null
+			}
 		};
 		try {
 			await apiJson(`/api/models/${encodeURIComponent(selectedModelId.value)}`, {
@@ -21255,7 +21335,10 @@ async function renderAgentSecrets(agentGroupId) {
 		members = b.members || [];
 		effective = b.effective || [];
 		workspace = b.workspace ?? null;
-	} catch {}
+	} catch (err) {
+		showToast(loadErrorText("secrets", err), { kind: "error" });
+		return;
+	}
 	const isolated = !!isolation?.isolated;
 	$("#agent-secrets-note").textContent = !isolated && isolation?.available ? "Not private yet — secrets added here would also reach other agents" : "";
 	$("#agent-secret-form").hidden = false;
@@ -22112,8 +22195,9 @@ async function loadToolSecretList(scope = null, listSel = "#secrets-list") {
 	let secrets = [];
 	try {
 		secrets = (await apiJson(toolSecretUrl(scope))).secrets || [];
-	} catch {
-		secrets = [];
+	} catch (err) {
+		showToast(loadErrorText("secrets", err), { kind: "error" });
+		return;
 	}
 	toolSecretRows.value = secrets;
 	mountToolSecrets();
@@ -22256,14 +22340,15 @@ async function saveToolSecret(scope = null, p = "#secret") {
 		showToast(update ? `Updated ${hostPattern}` : `Added ${hostPattern}`);
 		if (update) endSecretUpdate(p);
 		if (p === "#secret") showSecretForm(false);
-		if (p === "#agent-secret") await renderAgentSecrets($("#agent-secrets-section").dataset.agentId);
-		else if (scope) await renderAgentSecrets(typeof scope === "object" ? scope.agentGroupId : scope);
-		if (!scope) await loadToolSecretList(null, "#secrets-list");
 	} catch (err) {
 		showToast(err?.body?.error || (update ? "Could not update secret" : "Could not add secret"), { kind: "error" });
+		if (err?.status !== 409) return;
 	} finally {
 		btn.disabled = false;
 	}
+	if (p === "#agent-secret") await renderAgentSecrets($("#agent-secrets-section").dataset.agentId);
+	else if (scope) await renderAgentSecrets(typeof scope === "object" ? scope.agentGroupId : scope);
+	if (!scope) await loadToolSecretList(null, "#secrets-list");
 }
 async function removeToolSecret(scope, secret, listSel = "#secrets-list", agentGroupId = null) {
 	if (!await showConfirmModal({
@@ -22608,6 +22693,7 @@ function provideSettingsDeps(provided) {
 }
 var DEFAULTS = {
 	theme: "dark",
+	look: "classic",
 	font: "medium",
 	sendKey: "enter",
 	notifications: true,
@@ -22633,6 +22719,7 @@ function saveSettings(settings) {
 function applySettings() {
 	document.documentElement.setAttribute("data-theme", state.settings.theme);
 	document.documentElement.setAttribute("data-font", state.settings.font);
+	document.documentElement.setAttribute("data-look", state.settings.look);
 	const meta = document.querySelector("meta[name=\"theme-color\"]");
 	if (meta) {
 		const surface = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim();
@@ -22642,6 +22729,9 @@ function applySettings() {
 function renderSettingsModal() {
 	document.querySelectorAll("#theme-options .setting-option").forEach((btn) => {
 		btn.classList.toggle("active", btn.dataset.value === state.settings.theme);
+	});
+	document.querySelectorAll("#look-options .setting-option").forEach((btn) => {
+		btn.classList.toggle("active", btn.dataset.value === state.settings.look);
 	});
 	document.querySelectorAll("#font-options .setting-option").forEach((btn) => {
 		btn.classList.toggle("active", btn.dataset.value === state.settings.font);
@@ -23530,6 +23620,14 @@ function wireSettingsPanel2() {
 	document.querySelectorAll("#theme-options .setting-option").forEach((btn) => {
 		btn.addEventListener("click", () => {
 			if (state.settings) state.settings.theme = btn.dataset.value;
+			if (state.settings) saveSettings(state.settings);
+			applySettings();
+			renderSettingsModal();
+		});
+	});
+	document.querySelectorAll("#look-options .setting-option").forEach((btn) => {
+		btn.addEventListener("click", () => {
+			if (state.settings) state.settings.look = btn.dataset.value;
 			if (state.settings) saveSettings(state.settings);
 			applySettings();
 			renderSettingsModal();

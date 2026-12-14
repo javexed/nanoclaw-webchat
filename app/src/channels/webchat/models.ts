@@ -390,7 +390,8 @@ function aliasEnv(modelId: string): Record<string, string> {
  *   ollama             → ANTHROPIC_BASE_URL at the Ollama root (it serves the
  *                        Anthropic API at /v1/messages) + ANTHROPIC_MODEL + NO_PROXY.
  *   openai-compatible  → ANTHROPIC_BASE_URL at the router (LiteLLM serves the
- *                        Anthropic spec) + ANTHROPIC_MODEL + NO_PROXY.
+ *                        Anthropic spec) + ANTHROPIC_MODEL + NO_PROXY; a keyed
+ *                        server (credential_ref) without NO_PROXY, through the gateway.
  * Both endpoint kinds also map Claude Code's aliases to the model (aliasEnv).
  */
 export function envForModel(model: WebchatModel | null): Record<string, string> {
@@ -446,6 +447,19 @@ export function envForModel(model: WebchatModel | null): Record<string, string> 
       };
     }
     const base = containerReachableUrl(model.endpoint.replace(/\/+$/, '').replace(/\/v1$/, ''));
+    // A keyed server (credential_ref names a OneCLI secret for its host, e.g. a
+    // self-hosted vLLM with --api-key): through the gateway, which adds the key,
+    // and for an agent behind the egress filter through the filter, which lists
+    // the host. A bypass (or the relay, a plain TCP hop) would reach it without
+    // the key and be refused; the agent never holds the key itself.
+    if (model.credential_ref) {
+      return {
+        ANTHROPIC_BASE_URL: base,
+        ANTHROPIC_MODEL: model.model_id,
+        ...aliasEnv(model.model_id),
+        ...(maxOutput ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxOutput) } : {}),
+      };
+    }
     let host = 'host.docker.internal';
     try {
       host = new URL(base).hostname;
@@ -534,7 +548,7 @@ export async function writeAgentSettingsForAssignedModel(agentGroupId: string): 
   // First, and even for a group with no folder yet: the spawn path reads this
   // before its prepare hooks run (./ollama-lenient.ts).
   await refreshOllamaLenient(agentGroupId);
-  const { overrides } = await modelSettingsEnv(agentGroupId);
+  const { model, overrides } = await modelSettingsEnv(agentGroupId);
 
   const settingsPath = agentSettingsPath(agentGroupId);
   if (!fs.existsSync(path.dirname(settingsPath))) {
@@ -582,7 +596,16 @@ export async function writeAgentSettingsForAssignedModel(agentGroupId: string): 
     else delete overrides[k];
   }
 
-  const merged = { ...existing, env: { ...cleaned, ...overrides } };
+  const merged: Record<string, unknown> = { ...existing, env: { ...cleaned, ...overrides } };
+  // The model's default effort, as Claude Code's effortLevel: the agent's own
+  // effort (ncl groups config update --effort, passed as --effort) outranks it.
+  // Not the CLAUDE_CODE_EFFORT_LEVEL env var, which would outrank the agent's.
+  // Removed only when this writer set it, like the env keys above.
+  const effortLevel = model?.agent_effort || undefined;
+  if (typeof merged.effortLevel === 'string' && owned[OWNED_EFFORT_KEY] === envHash(merged.effortLevel))
+    delete merged.effortLevel;
+  const setEffort = effortLevel !== undefined && merged.effortLevel === undefined;
+  if (setEffort) merged.effortLevel = effortLevel;
   const after = JSON.stringify(merged, null, 2) + '\n';
   writeNoFollow(home, path.basename(settingsPath), after);
   // The file is guarded (modules/instruction-guard): the host's own write is
@@ -594,6 +617,7 @@ export async function writeAgentSettingsForAssignedModel(agentGroupId: string): 
   }
   const nextOwned: Record<string, string> = {};
   for (const k of OWNED_ENV_KEYS) if (overrides[k] !== undefined) nextOwned[k] = envHash(overrides[k]);
+  if (setEffort) nextOwned[OWNED_EFFORT_KEY] = envHash(effortLevel);
   if (Object.keys(nextOwned).length) writeNoFollow(home, OWNED_ENV_FILE, JSON.stringify(nextOwned) + '\n');
   else fs.rmSync(ownedPath, { force: true });
 }
@@ -626,6 +650,8 @@ const OWNED_ENV_KEYS = [
 ] as const;
 /** Beside settings.json: a hash of each such value as written (the agent can read this folder). */
 const OWNED_ENV_FILE = 'model-env-owned.json';
+/** The owned-file entry for the top-level effortLevel (not an env key). */
+const OWNED_EFFORT_KEY = 'settings.effortLevel';
 const envHash = (v: string): string => createHash('sha256').update(v).digest('hex');
 
 function readOwnedEnv(home: string): Record<string, string> {
@@ -723,6 +749,9 @@ export function providerForModelKind(kind: string | null | undefined): 'opencode
 
 export const OPENCODE_DEFAULT_CONTEXT_LIMIT = 32768;
 export const OPENCODE_DEFAULT_OUTPUT_LIMIT = 8192;
+/** A keyed self-hosted server (the DGX Sparks): window and reply cap OpenCode plans with. */
+export const SELF_HOSTED_CONTEXT_LIMIT = 262144;
+export const SELF_HOSTED_OUTPUT_LIMIT = 32768;
 
 /**
  * The install-wide OpenCode keys an Ollama roster model maps onto. Pure; null
@@ -737,6 +766,26 @@ export function openCodeBackendEnv(
   // both speak OpenAI chat. Other openai-compatible registrations (routing
   // backends) stay off this path.
   const cloudCap = model.kind === 'openai-compatible' ? cloudModelMaxOutput(model.model_id, model.endpoint) : null;
+  // A keyed self-hosted server (vLLM with --api-key, credential_ref names its
+  // OneCLI secret): through the gateway, which adds the key, as envForModel
+  // sends Claude Code there. Text only, so OpenCode never hands it an image a
+  // text model refuses (vLLM: "is not a multimodal model"), and limits a
+  // server of this size takes; an operator's own values in .env stay.
+  if (model.kind === 'openai-compatible' && cloudCap === null && model.credential_ref && model.endpoint) {
+    const base = containerReachableUrl(model.endpoint.replace(/\/+$/, '').replace(/\/v1$/, '')) + '/v1';
+    return {
+      env: {
+        OPENCODE_PROVIDER: 'openai',
+        OPENCODE_BASE_URL: base,
+        OPENCODE_MODEL: `openai/${model.model_id}`,
+        OPENCODE_SMALL_MODEL: `openai/${model.model_id}`,
+        OPENCODE_MODEL_CONTEXT_LIMIT: String(SELF_HOSTED_CONTEXT_LIMIT),
+        OPENCODE_MODEL_OUTPUT_LIMIT: String(SELF_HOSTED_OUTPUT_LIMIT),
+        OPENCODE_MODEL_INPUT_MODALITIES: 'text',
+      },
+      proxyHost: null,
+    };
+  }
   if (!model.endpoint || (model.kind !== 'ollama' && cloudCap === null)) return null;
   // OpenCode speaks OpenAI-compat at /v1/chat/completions, so the base URL
   // takes the /v1 suffix; registry endpoints may already carry it.
@@ -788,7 +837,14 @@ function mergeNoProxy(current: string | undefined, host: string): string {
 export function syncOpenCodeBackendEnv(model: WebchatModel, root = process.cwd()): boolean {
   const backend = openCodeBackendEnv(model);
   if (!backend) return false;
-  for (const [k, v] of Object.entries(backend.env)) upsertEnv(root, k, v);
+  // Limits and modalities are this model's own: they reach its agent at spawn
+  // (openCodeSpawnEnv), never the install-wide .env other agents read.
+  const perAgent = new Set([
+    'OPENCODE_MODEL_CONTEXT_LIMIT',
+    'OPENCODE_MODEL_OUTPUT_LIMIT',
+    'OPENCODE_MODEL_INPUT_MODALITIES',
+  ]);
+  for (const [k, v] of Object.entries(backend.env)) if (!perAgent.has(k)) upsertEnv(root, k, v);
   const have = readEnvFile(['OPENCODE_MODEL_CONTEXT_LIMIT', 'OPENCODE_MODEL_OUTPUT_LIMIT', 'NO_PROXY'], root);
   if (!have.OPENCODE_MODEL_CONTEXT_LIMIT) {
     upsertEnv(root, 'OPENCODE_MODEL_CONTEXT_LIMIT', String(OPENCODE_DEFAULT_CONTEXT_LIMIT));

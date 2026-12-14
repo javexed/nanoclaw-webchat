@@ -17,7 +17,8 @@
  *      but never over a failed or missing isolation check: then it refuses
  *   5. most free memory, then CPU
  *
- * A workload stays where it was placed (its volumes live there). CPU is
+ * A workload stays where it was placed (its volumes live there) unless an
+ * automatic move takes it elsewhere (move.ts). CPU is
  * capped by the worker's slice rather than counted as a hard fit: a share of
  * a fraction of a CPU would otherwise refuse every stack. Builds and image
  * pulls run on central and the images are sent (control.ts), so any worker

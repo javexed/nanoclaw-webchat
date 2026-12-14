@@ -68,3 +68,5 @@ moduleWebchatMachineIsolation
 moduleWebchatMcpApprovalTools
 moduleWebchatWorkloadSleep
 moduleWebchatDropRunners
+moduleWebchatModelEffort
+moduleWebchatWorkloadMoves

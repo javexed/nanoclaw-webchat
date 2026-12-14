@@ -915,3 +915,61 @@ describe('personal secrets without a Claude credential of their own', () => {
     expect(await groupsWithPersonalSecrets(admin, 'webchat:bob', ['ag-1', 'ag-2'])).toEqual([]);
   });
 });
+
+describe('a source holding a different key per agent (a keyed model server)', () => {
+  // Each group's model key: ag-1 on server A, ag-2 on server B.
+  const keyOf = new Map<string, string>();
+  registerAssignedSecretSource({
+    ids: async () => [...new Set(keyOf.values())],
+    wants: async (agentGroupId) => keyOf.has(agentGroupId),
+    wantedIds: async (agentGroupId) => (keyOf.has(agentGroupId) ? [keyOf.get(agentGroupId)!] : []),
+  });
+  afterEach(() => keyOf.clear());
+
+  const serverKey = (admin: OnecliAdmin, host: string) =>
+    admin.createGenericSecret(`model key ${host}`, 'k', {
+      hostPattern: host,
+      headerName: 'Authorization',
+      valueFormat: 'Bearer {value}',
+    });
+
+  it('keeps the model key on a member who brought their own Claude key, through a tool-secret change', async () => {
+    const { admin, injectedFor } = fakeAdmin();
+    await seedWorkspaceDefault();
+    await getDb().run(`INSERT INTO agent_groups (id,name,folder,created_at) VALUES (?,?,?,?)`, 'ag-1', 'a', 'a', '');
+    await seedGroupAgent(admin, 'ag-1');
+    await isolateGroup(admin, 'ag-1');
+    keyOf.set('ag-1', await serverKey(admin, '100.96.0.10'));
+    // Alice's identity: her own Claude key (the enrollment names it) and the model key.
+    const ident = userCredsAgentIdentifier('ag-1', 'webchat:alice');
+    const uuid = await admin.ensureAgent('alice (UserCreds)', ident);
+    await admin.setSecretMode(uuid, 'selective');
+    const own = await admin.createAnthropicSecret('UserCreds alice', 'sk-ant');
+    await admin.setSecrets(uuid, [own, keyOf.get('ag-1')!]);
+    await upsertUserCredsCredential('webchat:alice', 'ag-1', ident, own, 'api_key', 'claude');
+
+    // The change that dropped it in production: a tool secret added to the agent.
+    const pat = await createToolSecret(admin, { kind: 'agent', agentGroupId: 'ag-1' }, 'dev.azure.com', 'v');
+    expect(injectedFor(ident, '100.96.0.10')).toEqual([keyOf.get('ag-1')]);
+    expect(injectedFor(ident, 'api.anthropic.com')).toEqual([own]);
+    expect(injectedFor(ident, 'dev.azure.com')).toEqual([pat.id]);
+    expect(injectedFor('ag-1', '100.96.0.10')).toEqual([keyOf.get('ag-1')]);
+  });
+
+  it("gives each agent only its own model's key", async () => {
+    const { admin, injectedFor } = fakeAdmin();
+    await seedWorkspaceDefault();
+    for (const g of ['ag-1', 'ag-2']) {
+      await getDb().run(`INSERT INTO agent_groups (id,name,folder,created_at) VALUES (?,?,?,?)`, g, g, g, '');
+      await seedGroupAgent(admin, g);
+      await isolateGroup(admin, g);
+    }
+    keyOf.set('ag-1', await serverKey(admin, 'server-a'));
+    keyOf.set('ag-2', await serverKey(admin, 'server-b'));
+    await reconcileAllAgents(admin);
+    expect(injectedFor('ag-1', 'server-a')).toEqual([keyOf.get('ag-1')]);
+    expect(injectedFor('ag-1', 'server-b')).toEqual([]);
+    expect(injectedFor('ag-2', 'server-b')).toEqual([keyOf.get('ag-2')]);
+    expect(injectedFor('ag-2', 'server-a')).toEqual([]);
+  });
+});

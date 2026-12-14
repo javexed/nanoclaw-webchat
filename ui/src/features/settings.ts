@@ -41,7 +41,7 @@ export function provideSettingsDeps(provided: Partial<SettingsDeps>): void {
   Object.assign(deps, provided);
 }
 
-const DEFAULTS = { theme: 'dark', font: 'medium', sendKey: 'enter', notifications: true, showModel: false,
+const DEFAULTS = { theme: 'dark', look: 'classic', font: 'medium', sendKey: 'enter', notifications: true, showModel: false,
 };
 
 export function loadSettings() {
@@ -63,6 +63,7 @@ export function saveSettings(settings?: any) {
 export function applySettings() {
   document.documentElement.setAttribute('data-theme', state.settings!.theme);
   document.documentElement.setAttribute('data-font', state.settings!.font);
+  document.documentElement.setAttribute('data-look', state.settings!.look);
   // Update meta theme-color for mobile browsers
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
@@ -75,6 +76,10 @@ export function renderSettingsModal() {
   // Theme buttons
   document.querySelectorAll('#theme-options .setting-option').forEach((btn) => {
     btn!.classList.toggle('active', (btn as HTMLElement).dataset.value === state.settings!.theme);
+  });
+  // Look buttons
+  document.querySelectorAll('#look-options .setting-option').forEach((btn) => {
+    btn!.classList.toggle('active', (btn as HTMLElement).dataset.value === state.settings!.look);
   });
   // Font buttons
   document.querySelectorAll('#font-options .setting-option').forEach((btn) => {
@@ -1135,6 +1140,16 @@ export function wireSettingsPanel2(): void {
   document.querySelectorAll<HTMLElement>('#theme-options .setting-option').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (state.settings) state.settings.theme = btn.dataset.value as never;
+      if (state.settings) saveSettings(state.settings);
+      applySettings();
+      renderSettingsModal();
+    });
+  });
+
+  // Look selection
+  document.querySelectorAll<HTMLElement>('#look-options .setting-option').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (state.settings) state.settings.look = btn.dataset.value as never;
       if (state.settings) saveSettings(state.settings);
       applySettings();
       renderSettingsModal();

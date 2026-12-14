@@ -164,6 +164,42 @@ describe('poll loop — stale-continuation self-heal (D)', () => {
     expect(healed).not.toBe('dead-session-xyz');
   });
 
+  it('heals the same way when the stale resume comes back as a failed result', async () => {
+    insertMessage('m1', { sender: 'Alice', text: 'hi' });
+    setContinuation('mock', 'archived-session-abc');
+    // The Claude SDK reports a missing transcript as an error RESULT, not an
+    // error event: it must not reach the person either.
+    const provider = new MockProvider({}, (_prompt, input) =>
+      input.continuation
+        ? { errorResult: `No conversation found with session ID: ${input.continuation}` }
+        : { result: '<message to="discord-test">recovered</message>' },
+    );
+
+    await runUntil(provider, () => getUndeliveredMessages().length > 0);
+
+    const out = getUndeliveredMessages();
+    expect(out).toHaveLength(1);
+    expect(JSON.parse(out[0].content).text).toBe('recovered');
+    expect(getContinuation('mock')).not.toBe('archived-session-abc');
+  });
+
+  it('heals when the stale resume is thrown (as Claude Code does after its error result)', async () => {
+    insertMessage('m1', { sender: 'Alice', text: 'hi' });
+    setContinuation('mock', 'archived-session-thrown');
+    const provider = new MockProvider({}, (_prompt, input) =>
+      input.continuation
+        ? { errorResult: `No conversation found with session ID: ${input.continuation}`, thenThrow: true }
+        : { result: '<message to="discord-test">recovered</message>' },
+    );
+
+    await runUntil(provider, () => getUndeliveredMessages().length > 0);
+
+    const out = getUndeliveredMessages();
+    expect(out).toHaveLength(1);
+    expect(JSON.parse(out[0].content).text).toBe('recovered');
+    expect(getContinuation('mock')).not.toBe('archived-session-thrown');
+  });
+
   it('still surfaces a terminal error that is NOT a stale-session error', async () => {
     insertMessage('m1', { sender: 'Alice', text: 'hi' });
     setContinuation('mock', 'some-session');

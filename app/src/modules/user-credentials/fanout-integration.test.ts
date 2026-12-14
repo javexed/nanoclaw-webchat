@@ -38,7 +38,7 @@ import {
 } from '../../channels/webchat/db.js';
 import { uploadsDir } from '../../channels/webchat/files.js';
 import { registerChannelAdapter, initChannelAdapters } from '../../channels/channel-registry.js';
-import { upsertUserCredential } from './db.js';
+import { setUserCredentialStatus, upsertUserCredential } from './db.js';
 import { memberSessionKey } from './identity.js';
 import '../permissions/index.js'; // registers the sender resolver (router needs a userId)
 import './index.js'; // registers the session-key resolver + inbound writer
@@ -222,5 +222,61 @@ describe('router -> per-member session: file delivery', () => {
     const staged = path.join(sessionDir(AG, session!.id), parsed.attachments![0].localPath!);
     expect(fs.existsSync(staged), 'the file must be staged where the container can read it').toBe(true);
     expect(fs.readFileSync(staged, 'utf8')).toBe('PDF-BYTES');
+  });
+});
+
+/**
+ * A member who talked in their own session and then disconnected their
+ * credential lands in the room's common session. That session must get the
+ * exchange it missed, the agent's replies included, before the new turn.
+ */
+describe('router -> common session after a credential is disconnected', () => {
+  it('catches the common session up on what the member session saw', async () => {
+    const { routeInbound } = await import('../../router.js');
+    const send = async (text: string) => {
+      const stored = await storeWebchatMessage(ROOM, USER, 'user', text, 'main', USER);
+      await routeInbound({
+        channelType: 'webchat',
+        platformId: ROOM,
+        threadId: null,
+        message: {
+          id: stored.id,
+          kind: 'chat',
+          timestamp: now(),
+          content: JSON.stringify({ text, sender: USER, senderId: USER, senderName: USER }),
+        },
+      });
+    };
+    const texts = (sessionId: string) => {
+      const db = openInboundDb(AG, sessionId);
+      try {
+        return (
+          db.prepare('SELECT content, trigger FROM messages_in ORDER BY seq').all() as {
+            content: string;
+            trigger: number;
+          }[]
+        ).map((r) => ({ text: (JSON.parse(r.content) as { text: string }).text, trigger: r.trigger }));
+      } finally {
+        db.close();
+      }
+    };
+
+    await setRoomModeOverride(ROOM, 'optional');
+    await send('please review the PR');
+    expect(await findSession('mg-int', memberSessionKey(USER, null))).toBeDefined();
+    await storeWebchatMessage(ROOM, 'Int', 'agent', 'Ten questions before I start: 1. …');
+
+    await setUserCredentialStatus(USER, 'claude', 'revoked');
+    await send('answers: 1 yes');
+
+    const common = await findSession('mg-int', null);
+    expect(common, 'the turn now runs in the common session').toBeDefined();
+    const q = texts(common!.id);
+    expect(q.map((r) => r.text)).toEqual([
+      'please review the PR',
+      'Ten questions before I start: 1. …',
+      'answers: 1 yes',
+    ]);
+    expect(q.map((r) => r.trigger)).toEqual([0, 0, 1]);
   });
 });

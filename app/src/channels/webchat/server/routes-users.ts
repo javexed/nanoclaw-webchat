@@ -11,6 +11,7 @@ import { apiKeyAllowedFor, oauthAllowedFor, providerLabel } from '../../../modul
 import { getAgentGroup, getAllAgentGroups } from '../../../db/agent-groups.js';
 import { getDb } from '../../../db/connection.js';
 import { getSessionsByAgentGroup } from '../../../db/sessions.js';
+import { audit, auditActor } from '../../../audit.js';
 import { log } from '../../../log.js';
 import {
   addMember as permsAddMember,
@@ -24,7 +25,6 @@ import {
   revokeRole as permsRevokeRole,
 } from '../../../modules/permissions/db/user-roles.js';
 import {
-  deleteUser as permsDeleteUser,
   getAllUsers as permsGetAllUsers,
   getUser as permsGetUser,
   upsertUser as permsUpsertUser,
@@ -289,8 +289,15 @@ export async function rPermissionsGrantPost(ctx: RouteCtx, _m: RegExpMatchArray)
   const body = await readJsonObject<{ userId?: unknown; kind?: unknown; agentGroupId?: unknown }>(req, res);
   if (body === undefined) return;
   const granted = await checkMemberGrantAuth(userId, body.kind, body.agentGroupId);
-  if (granted) return json(res, 403, granted);
-  return grantPermissionHandler(res, body, userId);
+  if (granted) {
+    auditPermission('permission.grant', userId, body, res, 403);
+    return json(res, 403, granted);
+  }
+  try {
+    await grantPermissionHandler(res, body, userId);
+  } finally {
+    auditPermission('permission.grant', userId, body, res);
+  }
 }
 
 export async function rPermissionsRevokePost(ctx: RouteCtx, _m: RegExpMatchArray): Promise<void> {
@@ -298,8 +305,32 @@ export async function rPermissionsRevokePost(ctx: RouteCtx, _m: RegExpMatchArray
   const body = await readJsonObject<{ userId?: unknown; kind?: unknown; agentGroupId?: unknown }>(req, res);
   if (body === undefined) return;
   const revoked = await checkMemberGrantAuth(userId, body.kind, body.agentGroupId);
-  if (revoked) return json(res, 403, revoked);
-  return revokePermissionHandler(res, body);
+  if (revoked) {
+    auditPermission('permission.revoke', userId, body, res, 403);
+    return json(res, 403, revoked);
+  }
+  try {
+    await revokePermissionHandler(res, body);
+  } finally {
+    auditPermission('permission.revoke', userId, body, res);
+  }
+}
+
+/** Who granted/revoked which role or membership, to whom, on which agent. Identifiers only. */
+function auditPermission(
+  type: 'permission.grant' | 'permission.revoke',
+  actorUserId: string,
+  body: { userId?: unknown; kind?: unknown; agentGroupId?: unknown },
+  res: ServerResponse,
+  status: number = res.statusCode,
+): void {
+  const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 200) : null);
+  audit({
+    type,
+    actor: auditActor({ kind: 'human', userId: actorUserId }),
+    effect: status >= 400 ? 'failed' : 'ok',
+    detail: { target: str(body.userId), kind: str(body.kind), agentGroupId: str(body.agentGroupId), status },
+  });
 }
 
 // ── Permissions admin (owner-only) ─────────────────────────────────────
@@ -533,7 +564,7 @@ export async function deleteUserHandler(
   // Clean up user_dms cache rows before deleting — user_dms.user_id has a
   // FK reference to users(id) that would otherwise block the delete.
   await getDb().run('DELETE FROM user_dms WHERE user_id = ?', targetUserId);
-  await permsDeleteUser(targetUserId);
+  await getDb().run('DELETE FROM users WHERE id = ?', targetUserId);
   log.info('Webchat: deleted user', { targetUserId, by: callerUserId });
   return json(res, 200, { ok: true });
 }

@@ -36,6 +36,13 @@ it.
    ones. A new image or tag, an added capability or more memory/CPU needs `up`
    (a new card).
 
+A redeploy keeps the app up: people keep using the previous version while
+the new one builds, and are switched over in the few seconds the containers
+are replaced. A build that fails changes nothing: the previous version keeps
+running, and `list` shows it `running` with an error starting "not deployed".
+So redeploy whenever a change is ready to try, tell the person once the
+result says it is live, and keep coding meanwhile.
+
 An image runs at the version approved on the card, even if its tag moves
 later: to take a newer version, run `up` again. Only public images can be
 pulled (no registry logins).
@@ -141,7 +148,8 @@ card shows them too):
 - `include`, `extends`, `env_file` and `configs` read files from your
   workspace only (configs that come from an environment variable are
   refused). `secrets` are refused: their values would be stored with the
-  stack, so a workload gets test values, never real ones.
+  stack, so a workload gets test values, never real ones. For real keys,
+  see Workload secrets below.
 - `ports` become `expose` (nothing is published on the host); `networks`,
   `links` and `container_name` are dropped, and those names still reach the
   service; services with `profiles` are left out, as Compose does.
@@ -208,8 +216,28 @@ services:
 - `ncl workloads status --name <name>` shows what each service may call and
   what it was refused lately.
 
+NanoClaw may move your stacks between machines (a busy or lost worker);
+you get a `[System]` note saying where. Addresses stay the same.
+
 **Never** give a person a `198.18.…` address or a port as a link; those work
 only from your own container. To let people open an app, publish it (below).
+
+## Workload secrets
+
+For an app that holds its own keys (an API key, a database password):
+
+- An owner sets them on the host; the stack's containers get them as
+  environment variables. They are never in your workspace.
+- `ncl workloads secrets --name myapp` lists their **names** (never
+  values). Configure the app to read those variables.
+- Never put a real key in a Compose file, `.env` or the workspace. Ask an
+  owner to add it as a workload secret, naming the variable and the service.
+- While a workload has secrets, everything that runs is pinned: each
+  service's command, environment and the rest, and every file it is built
+  from. Any change, and a secret added after the last approval, needs `up`
+  (an owner's card). `exec` into it is for owners only, and `logs` show
+  the values masked.
+- Such a stack runs on central only.
 
 ## Publishing an app to people
 
@@ -323,6 +351,9 @@ guess, and don't change the project's approach to get around one.
 
 - `check` or `up` says "refused": read each line — it names the key to change.
 - State `failed`: `ncl workloads list` shows the error; `logs` shows why.
+- `running` with an error starting "not deployed, the previous version is
+  still running": the redeploy's build failed and the app was left as it was.
+  Fix the error and redeploy; nothing needs restarting.
 - A build error starting **"Blocked during the build:"** names each host
   NanoClaw refused and why: not on your allowed hosts (ask an owner), or
   not reachable. Fix that first; the rest of the error follows from it.

@@ -33,6 +33,7 @@ export const WORKLOAD_ENV_KEYS = [
   'NANOCLAW_WORKLOAD_CLOUDFLARE_IMAGE',
   'NANOCLAW_WORKLOAD_PORTS',
   'NANOCLAW_WORKLOAD_EGRESS_PORT',
+  'NANOCLAW_WORKLOAD_AUTOMOVE',
 ] as const;
 
 export type WorkloadEnvKey = (typeof WORKLOAD_ENV_KEYS)[number];
@@ -46,6 +47,9 @@ export function workloadSetting(key: WorkloadEnvKey): string | undefined {
 
 /** Workloads run only where the operator turned them on (and the preflight passes, preflight.ts). */
 export const workloadsSwitchedOn = (): boolean => workloadSetting('NANOCLAW_WORKLOADS') === '1';
+
+/** Hourly rebalancing and consolidation (move.ts) only where the operator turned them on. */
+export const autoMovesOn = (): boolean => workloadSetting('NANOCLAW_WORKLOAD_AUTOMOVE') === '1';
 
 /** Builds run only in confined builders (rootless BuildKit in gVisor, builder.ts); otherwise `build:` is refused. */
 export const confinedBuildsOn = (): boolean => workloadSetting('NANOCLAW_WORKLOAD_CONFINED_BUILDS') === '1';

@@ -95,6 +95,8 @@ import { limitResetsAtOf, setLimitRetryInbound } from './limit-retry.js';
 import { replyPreviewFrame } from './reply-preview.js';
 import { servedModelOf } from './served-model.js';
 import { failureNoticeText, recordTurnMessage } from './turn-traces.js';
+// A one-model-at-a-time server (the DGX Sparks): status, load, and a notice instead of an error.
+import './model-control.js';
 import {
   registerSkillDraftProposedListener,
   registerSkillDraftResolvedListener,

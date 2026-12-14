@@ -5563,6 +5563,13 @@ a.skill-badge-origin:hover {
   opacity: 0.7;
 }
 
+/* Model detail — the two effort selects, side by side when there is room */
+.model-effort-fields:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+
 /* Model detail — Model ID row with inline Browse button */
 .model-id-row {
   display: flex;
@@ -9820,6 +9827,23 @@ button[data-draft-id] {
   background: var(--danger);
 }
 
+/* One-model-at-a-time server (the DGX Sparks): loaded, loading, not loaded. */
+.serve-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+.serve-dot.ready { background: var(--success); }
+.serve-dot.loading { background: var(--warning); animation: serve-pulse 1.4s ease-in-out infinite; }
+.serve-dot.off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-dim); }
+@keyframes serve-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .serve-dot.loading { animation: none; } }
+.model-load-btn { flex: none; padding: 2px 10px; font-size: 12px; }
+
 /* Add model wizard (AddModel.vue) */
 .model-add-modes {
   display: flex;
@@ -10191,3 +10215,179 @@ button[data-draft-id] {
 #machines-panel .machine-isolation.bad { color: var(--danger); }
 #machines-panel .machine-ssh-out { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #machines-panel .machine-ssh-error { color: var(--danger); }
+
+/* ── Look: Claude-style ───────────────────────────────────────────────────
+   Opt-in (Settings → Look), set as data-look on <html> beside data-theme.
+   Warm neutrals and one clay accent; agent replies read as prose in one
+   centred column with no bubble, in the device's book serif; your own
+   messages sit in a soft box on the right; the composer is a rounded card
+   with its tools on a row under the text.
+
+   Each selector pairs data-look with data-theme (always set by
+   applySettings), so it outranks the theme blocks above; the system-light
+   block comes after the dark one so it wins under a light OS. Placed after
+   the coarse-pointer block, which it does not touch. */
+[data-look='claude'][data-theme='dark'],
+[data-look='claude'][data-theme='system'] {
+  --bg: #262624;
+  --surface: #1f1e1d;
+  --surface2: #30302e;
+  --accent: #d97757;
+  --accent-strong: #eba487;
+  --accent2: #8fb996;
+  --text: #ece9e1;
+  --text-dim: #a6a39a;
+  --agent: #d97757;
+  --border: #3d3c38;
+  --mine-bubble: #141413;
+  --mine-text: var(--text);
+  --agent-bubble-bg: transparent;
+  --code-bg: rgba(255, 255, 255, 0.08);
+  --pre-bg: #1a1a18;
+  --on-accent: #fff;
+  --shadow: rgba(0, 0, 0, 0.35);
+}
+[data-look='claude'][data-theme='light'] {
+  --bg: #faf9f5;
+  --surface: #f5f4ed;
+  --surface2: #ffffff;
+  --accent: #c2603f;
+  --accent-strong: #a84f31;
+  --accent2: #3f7a4b;
+  --text: #1f1e1d;
+  --text-dim: #6b6a63;
+  --agent: #c2603f;
+  --border: #e3e0d5;
+  --mine-bubble: #f0eee6;
+  --mine-text: var(--text);
+  --agent-bubble-bg: transparent;
+  --code-bg: rgba(31, 30, 29, 0.06);
+  --pre-bg: #f3f1ea;
+  --on-accent: #fff;
+  --shadow: rgba(31, 30, 29, 0.08);
+}
+@media (prefers-color-scheme: light) {
+  [data-look='claude'][data-theme='system'] {
+    --bg: #faf9f5;
+    --surface: #f5f4ed;
+    --surface2: #ffffff;
+    --accent: #c2603f;
+    --accent-strong: #a84f31;
+    --accent2: #3f7a4b;
+    --text: #1f1e1d;
+    --text-dim: #6b6a63;
+    --agent: #c2603f;
+    --border: #e3e0d5;
+    --mine-bubble: #f0eee6;
+    --mine-text: var(--text);
+    --agent-bubble-bg: transparent;
+    --code-bg: rgba(31, 30, 29, 0.06);
+    --pre-bg: #f3f1ea;
+    --on-accent: #fff;
+    --shadow: rgba(31, 30, 29, 0.08);
+  }
+}
+[data-look='claude'] {
+  --font-prose: Charter, 'Iowan Old Style', 'Source Serif 4', 'Source Serif Pro', Georgia, Cambria, serif;
+  --column: 46rem;
+}
+
+/* Header blends into the page. */
+[data-look='claude'] #chat-header {
+  background: var(--bg);
+  border-bottom-color: transparent;
+}
+
+/* One centred reading column. */
+[data-look='claude'] #messages {
+  gap: 18px;
+  padding-top: 24px;
+}
+[data-look='claude'] .msg {
+  width: 100%;
+  max-width: var(--column);
+  align-self: center;
+}
+[data-look='claude'] .msg.mine .bubble {
+  max-width: 85%;
+  padding: 10px 16px;
+  border-radius: var(--radius-lg);
+}
+[data-look='claude'] .msg.mine .sender {
+  display: none;
+}
+
+/* Agent replies: prose, no bubble. */
+[data-look='claude'] .msg.agent .bubble {
+  background: transparent;
+  border: none;
+  padding: 2px 0;
+  font-family: var(--font-prose);
+  font-size: 1.07em;
+  line-height: 1.65;
+}
+[data-look='claude'] .msg.agent .bubble p + p {
+  margin-top: 0.8em;
+}
+[data-look='claude'] .msg.agent .bubble code,
+[data-look='claude'] .msg.agent .bubble pre {
+  font-size: 0.88em;
+}
+[data-look='claude'] .msg.agent .sender {
+  color: var(--text-dim);
+  font-weight: 600;
+}
+[data-look='claude'] .msg .bubble pre {
+  border-radius: var(--radius-md);
+}
+
+/* Composer: a rounded card, text on top, tools and send underneath. */
+[data-look='claude'] #message-form {
+  flex-wrap: wrap;
+  align-items: center;
+  width: calc(100% - 32px);
+  max-width: calc(var(--column) + 2rem);
+  margin: 0 auto 16px;
+  padding: 10px 12px 8px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: 0 2px 12px var(--shadow);
+}
+[data-look='claude'] #message-form:focus-within {
+  border-color: var(--text-dim);
+}
+[data-look='claude'] #message-form > *,
+[data-look='claude'] .composer-tools > * {
+  order: 2;
+}
+[data-look='claude'] #message-input {
+  order: 1;
+  flex: 1 1 100%;
+  background: transparent;
+  border: none;
+  padding: 4px 4px 6px;
+  max-height: 240px;
+}
+[data-look='claude'] #message-input:focus {
+  box-shadow: none;
+}
+[data-look='claude'] #send-btn {
+  margin-left: auto;
+  padding: 8px 10px;
+  border-radius: 10px;
+  color: var(--on-accent);
+}
+@media (max-width: 600px) {
+  [data-look='claude'] #message-form {
+    width: calc(100% - 16px);
+    margin-bottom: 8px;
+    padding: 8px 10px 6px;
+  }
+  [data-look='claude'] #messages {
+    padding: 16px 16px;
+  }
+  [data-look='claude'] .msg.mine .bubble {
+    max-width: 90%;
+  }
+}

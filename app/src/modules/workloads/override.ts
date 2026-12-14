@@ -109,6 +109,12 @@ export interface OverrideInput {
   aliases?: Record<string, string[]>;
   /** Runtime egress: the proxy's address and port, the network's subnet, and the services approved for it. */
   egress?: { gateway: string; port: number; subnet: string; services: string[] };
+  /**
+   * Workload secrets per service (secrets.ts), as environment variables. Only
+   * ever in this generated file, in NanoClaw's own folder, never in the
+   * agent's workspace. Values must already have `$` escaped.
+   */
+  secrets?: Record<string, Record<string, string>>;
 }
 
 /**
@@ -146,6 +152,11 @@ export function buildOverride(services: string[], o: OverrideInput): Record<stri
       ])
     : null;
   for (const name of services) {
+    // The proxy settings win over a secret of the same name.
+    const environment = {
+      ...(o.secrets?.[name] ?? {}),
+      ...(env && o.egress!.services.includes(name) ? env : {}),
+    };
     svc[name] = {
       networks: {
         nanoclaw: {
@@ -160,7 +171,7 @@ export function buildOverride(services: string[], o: OverrideInput): Record<stri
       labels: { ...o.labels, 'nanoclaw.service': name },
       // pids goes under deploy: Compose refuses pids_limit next to the stack's deploy limits.
       deploy: { resources: { limits: { pids: PIDS_LIMIT } } },
-      ...(env && o.egress!.services.includes(name) ? { environment: env } : {}),
+      ...(Object.keys(environment).length ? { environment } : {}),
     };
   }
   return {

@@ -170,7 +170,9 @@ again to widen who can open it (for `specific`, naming anyone new), or to move
 it to another route, is another card. The approvals pre-judge never
 approves it. `unexpose` is immediate. Apps of a stopped workload, or on a
 route that is switched off, answer 404 at the gateway; a deleted workload's
-apps are removed.
+apps are removed. A redeploy of a running workload keeps its apps served from
+the previous containers until `compose up` replaces them, and a build that
+fails leaves those containers running (state `running`, with the error).
 
 **Deploy and publish on one card.** `ncl workloads up --name <n> --file <f>
 --reason <r> --publish tailnet|cloudflare [--who …] [--emails …] [--service …]
@@ -801,6 +803,7 @@ address or to port 11434 is refused with a 503.
 | `NANOCLAW_WORKLOAD_CLOUDFLARE_IMAGE` | pinned cloudflared | A mirror for the connector image; must name a digest. |
 | `NANOCLAW_WORKLOAD_PORTS` | off | The tailnet ports route's ports, e.g. `9001-9010` (see 7). |
 | `NANOCLAW_WORKLOAD_EGRESS_PORT` | off | Runtime egress's port on each agent network's gateway (see [Runtime egress](#runtime-egress-optional)); the host rules need `--stack-egress-port` with the same port. |
+| `NANOCLAW_WORKLOAD_AUTOMOVE` | off | `1` turns on hourly rebalancing and consolidation across workers ([scaling.md](scaling.md#automatic-moves)); a lost worker's stacks are handled either way. |
 
 ## What NanoClaw enforces
 
@@ -820,6 +823,18 @@ address or to port 11434 is refused with a 503.
   line. Those values are pinned into the approved arguments: if anything
   changed before the owner answered, the deploy is refused. Images then run
   by that digest, even if the tag moves.
+- **Secrets.** An owner sets a stack's own keys on the host
+  (`ncl workloads secret-set --group <id> --name <stack> --secret API_KEY --value …
+  [--services '["api"]']`; `secret-delete` removes one). They live in
+  `data/workload-secrets/<id>.json` (0600) and reach the containers only
+  through the generated override, never the workspace. The agent sees names
+  (`ncl workloads secrets`). While a stack has any, its approval pins each
+  service's whole spec and every file of each build folder, so the next
+  deploy after a change, or after the first secret, needs a card. The agent
+  may not `exec` into it, and `logs` output has the values masked (plainly
+  and as base64, hex and URL-encoded). Stacks with secrets run on central
+  only. Masking narrows what an app can show, but the guard is the pin: an
+  app that prints its key does so only if an owner approved that code.
 - **Quota.** Memory and CPU per agent across its stacks
   (`ncl workloads quota-set --group <id> --memory_mb … --cpus … --disk_gb …`),
   and the slice across all agents. Disk is measured every ten minutes (volume

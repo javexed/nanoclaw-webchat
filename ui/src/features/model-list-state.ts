@@ -15,6 +15,10 @@ export interface ModelRow {
   hint: string | null;
   uses: number;
   active: boolean;
+  /** On a one-model-at-a-time server (the DGX Sparks): loaded, loading or not loaded; null elsewhere. */
+  serving: 'ready' | 'loading' | 'off' | null;
+  /** The viewer may load it there (owner or admin, not loaded). */
+  canLoad: boolean;
 }
 
 export const modelRows = ref<ModelRow[]>([]);

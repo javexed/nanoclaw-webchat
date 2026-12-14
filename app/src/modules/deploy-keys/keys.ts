@@ -109,8 +109,12 @@ export async function listDeployKeys(agentGroupId: string): Promise<DeployKeyInf
 
 /** The target's host keys as known_hosts lines, scanned from this host. Empty on failure. */
 async function keyscan(host: string): Promise<string[]> {
+  // A host that looks like an option would be read as one.
+  if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(host)) return [];
   try {
-    const { stdout } = await run('ssh-keyscan', ['-T', '5', '-t', 'ed25519,ecdsa,rsa', host], { timeout: 15_000 });
+    const { stdout } = await run('ssh-keyscan', ['-T', '5', '-t', 'ed25519,ecdsa,rsa', '--', host], {
+      timeout: 15_000,
+    });
     return stdout
       .split('\n')
       .map((l) => l.trim())

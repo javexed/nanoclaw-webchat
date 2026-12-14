@@ -1,5 +1,5 @@
 diff --git a/src/cli/dispatch.test.ts b/src/cli/dispatch.test.ts
-index ee05ec06..16f46abc 100644
+index cde9ac00..2ca99553 100644
 --- a/src/cli/dispatch.test.ts
 +++ b/src/cli/dispatch.test.ts
 @@ -188,6 +188,25 @@ register({
@@ -28,7 +28,7 @@ index ee05ec06..16f46abc 100644
  // Commands that return data shaped like real resources (for post-handler filtering tests)
  register({
    name: 'groups-list-data',
-@@ -606,6 +625,55 @@ describe('CLI scope enforcement', () => {
+@@ -611,6 +630,55 @@ describe('CLI scope enforcement', () => {
      expect(mockGetContainerConfig).not.toHaveBeenCalled();
    });
  
@@ -84,3 +84,43 @@ index ee05ec06..16f46abc 100644
    it('approval replay preserves the original agent caller context', async () => {
      mockGetContainerConfig.mockReturnValue({ cli_scope: 'group' });
      mockGetSession.mockReturnValue({ id: 's1', agent_group_id: 'g1', messaging_group_id: 'mg1' });
+@@ -1226,3 +1294,39 @@ describe('approval card question', () => {
+     expect(heldQuestionLines()[2]).toContain('x'.repeat(1500));
+   });
+ });
++
++describe('cli.command audit', () => {
++  it('records a state-changing command with ids only, and skips reads', async () => {
++    const fs = await import('fs');
++    const os = await import('os');
++    const path = await import('path');
++    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-audit-'));
++    const file = path.join(dir, 'audit.jsonl');
++    vi.stubEnv('NANOCLAW_AUDIT_FILE', file);
++    try {
++      mockGetContainerConfig.mockReturnValue({ cli_scope: 'global' });
++      await dispatch(
++        { id: '1', command: 'members-add', args: { group: 'ag-1', user_id: 'u-1', note: 'SECRET-TEXT' } },
++        { caller: 'host' },
++      );
++      await dispatch({ id: '2', command: 'sessions-list', args: {} }, { caller: 'host' });
++      const lines = fs
++        .readFileSync(file, 'utf8')
++        .trim()
++        .split('\n')
++        .map((l) => JSON.parse(l) as Record<string, any>)
++        .filter((e) => e.type === 'cli.command');
++      expect(lines).toHaveLength(1);
++      expect(lines[0]).toMatchObject({
++        actor: 'host',
++        action: 'members-add',
++        effect: 'ok',
++        detail: { group: 'ag-1', user_id: 'u-1' },
++      });
++      expect(fs.readFileSync(file, 'utf8')).not.toContain('SECRET-TEXT');
++    } finally {
++      vi.unstubAllEnvs();
++      fs.rmSync(dir, { recursive: true, force: true });
++    }
++  });
++});

@@ -91,6 +91,8 @@ import {
   parseAgentLearning,
   recomputeEngagePatterns,
   wireAgentToWebchatRoom,
+  auditRoomWiring,
+  dropA2aLinksNoLongerShared,
 } from './agent-wiring.js';
 import { pendingAgentImports, spawnTar, spoolUploadToTmp, sweepPendingImports } from './archive.js';
 import { availableProviders } from './providers.js';
@@ -127,8 +129,8 @@ export async function rRoomsGet(ctx: RouteCtx, _m: RegExpMatchArray): Promise<vo
 }
 
 export async function rRoomsPost(ctx: RouteCtx, _m: RegExpMatchArray): Promise<void> {
-  const { req, res } = ctx;
-  return createRoomHandler(req, res);
+  const { req, res, userId } = ctx;
+  return createRoomHandler(req, res, userId);
 }
 
 export async function rRoomIdDelete(ctx: RouteCtx, m: RegExpMatchArray): Promise<void> {
@@ -278,7 +280,7 @@ export async function rRoomAgentDelete(ctx: RouteCtx, m: RegExpMatchArray): Prom
   ) {
     return json(res, 403, { error: 'Admin privilege required' });
   }
-  return removeAgentFromRoomHandler(res, roomId, agentId);
+  return removeAgentFromRoomHandler(res, roomId, agentId, userId);
 }
 
 // ── Prime agent designation (room-scoped) ──
@@ -841,7 +843,11 @@ export function parseAgentRef(raw: unknown): AgentRef | { error: string } {
   return { error: 'agent.kind must be "existing" or "new"' };
 }
 
-export async function createRoomHandler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+export async function createRoomHandler(
+  req: IncomingMessage,
+  res: ServerResponse,
+  userId: string | null = null,
+): Promise<void> {
   const body = await readJsonObject<{ name?: unknown; agents?: unknown }>(req, res);
   if (body === undefined) return;
   if (typeof body.name !== 'string' || !body.name.trim()) return json(res, 400, { error: 'name required' });
@@ -916,6 +922,7 @@ export async function createRoomHandler(req: IncomingMessage, res: ServerRespons
     log.warn('Webchat: createRoom failed', { roomName, err });
     return json(res, 500, { error: 'Could not create room' });
   }
+  for (const id of wireIds) auditRoomWiring('room.wire', { userId, roomId, agentGroupId: id, reason: 'room created' });
 
   await broadcastRooms();
   return json(res, 200, {
@@ -952,6 +959,7 @@ export async function deleteRoomHandler(res: ServerResponse, roomId: string): Pr
   // Snapshot sessions before the transaction so we can clean up containers
   // and dirs after it commits (side-effects can't roll back).
   const sessions: TeardownTarget[] = mg ? await findSessionsByMessagingGroup(mg.id) : [];
+  const roomAgents = (await getAgentsForWebchatRoom(roomId)).map((a) => a.id);
 
   try {
     await getDb().transaction(async () => {
@@ -971,6 +979,9 @@ export async function deleteRoomHandler(res: ServerResponse, roomId: string): Pr
   // Container kills + dir cleanup are best-effort post-commit hygiene that
   // the user doesn't need to wait on. Errors are logged inside the helper.
   void teardownSessionResources(sessions, `webchat room ${roomId} deleted`);
+
+  // Links made because these agents shared this room go with it.
+  for (const [i, id] of roomAgents.entries()) await dropA2aLinksNoLongerShared(id, roomAgents.slice(i + 1));
 
   // Remove the room's upload dir. The messaging_group is gone, so the files
   // are unreachable from the API — leaving them is just dead disk space.
@@ -1061,8 +1072,9 @@ export async function addAgentToRoomHandler(
   // picks via the ★ toggle if they want to swap.
   const wasEmpty = (await countAgentsForWebchatRoom(roomId)) === 0;
 
+  let added = false;
   try {
-    await wireAgentToWebchatRoom(room.name, roomId, agentId);
+    added = await wireAgentToWebchatRoom(room.name, roomId, agentId);
     if (wasEmpty) {
       await setPrimeAgentForWebchatRoom(roomId, agentId);
       await recomputeEngagePatterns(roomId);
@@ -1072,13 +1084,19 @@ export async function addAgentToRoomHandler(
     log.warn('Webchat: addAgentToRoom failed', { roomId, agentId, err });
     return json(res, 500, { error: 'Could not wire agent to room' });
   }
+  if (added) auditRoomWiring('room.wire', { userId, roomId, agentGroupId: agentId });
 
   await broadcastRooms();
   const wired: WebchatRoomAgent | undefined = (await getAgentsForWebchatRoom(roomId)).find((a) => a.id === agentId);
   return json(res, 200, { ok: true, agent: wired });
 }
 
-export async function removeAgentFromRoomHandler(res: ServerResponse, roomId: string, agentId: string): Promise<void> {
+export async function removeAgentFromRoomHandler(
+  res: ServerResponse,
+  roomId: string,
+  agentId: string,
+  userId: string | null = null,
+): Promise<void> {
   const room = await getWebchatRoom(roomId);
   if (!room) return json(res, 404, { error: 'Room not found' });
   if ((await countAgentsForWebchatRoom(roomId)) <= 1) {
@@ -1088,6 +1106,12 @@ export async function removeAgentFromRoomHandler(res: ServerResponse, roomId: st
   }
   const removed = await unwireAgentFromWebchatRoom(roomId, agentId);
   if (!removed) return json(res, 404, { error: 'Agent is not wired to this room' });
+  auditRoomWiring('room.unwire', { userId, roomId, agentGroupId: agentId });
+  // Links made because they shared this room go with it.
+  await dropA2aLinksNoLongerShared(
+    agentId,
+    (await getAgentsForWebchatRoom(roomId)).map((a) => a.id),
+  );
   // If we just unwired the prime, clear the designation. Recompute either
   // way so remaining wirings get a fresh pattern set (the prime's
   // negative-lookahead may need to lose this agent's folder, or the

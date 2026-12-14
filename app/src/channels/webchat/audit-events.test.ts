@@ -199,6 +199,150 @@ describe('audited routes', () => {
     }
   });
 
+  it('records room.wire and room.unwire with who, which room and which agent', async () => {
+    const { server, wc, port } = await bootLocalhost();
+    const post = (url: string, body: unknown) =>
+      fetch(`http://127.0.0.1:${port}${url}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Webchat-CSRF': '1' },
+        body: JSON.stringify(body),
+      });
+    try {
+      // Room created with two new agents: one room.wire each.
+      const created = await post('/api/rooms', {
+        name: 'Wire Audit',
+        agents: [
+          { kind: 'new', name: 'Wire A' },
+          { kind: 'new', name: 'Wire B' },
+        ],
+      });
+      expect(created.status).toBe(200);
+      const { agents } = (await created.json()) as { agents: { id: string }[] };
+      const [a, b] = agents.map((x) => x.id);
+      let wires = events().filter((e) => e.type === 'room.wire');
+      expect(wires).toHaveLength(2);
+      expect(wires[0]).toMatchObject({ effect: 'ok', detail: { room: 'wire-audit', reason: 'room created' } });
+      expect(wires[0].actor).toMatch(/^human:/);
+      // Co-resident agents get a2a links both ways — each one recorded.
+      const links = events().filter((e) => e.type === 'destination.add' && e.detail.targetType === 'agent');
+      expect(links.map((e) => `${e.detail.agentGroupId}>${e.detail.targetId}`).sort()).toEqual(
+        [`${a}>${b}`, `${b}>${a}`].sort(),
+      );
+
+      // Unwire one: room.unwire names the room and the agent.
+      const del = await fetch(`http://127.0.0.1:${port}/api/rooms/wire-audit/agents/${b}`, {
+        method: 'DELETE',
+        headers: { 'X-Webchat-CSRF': '1' },
+      });
+      expect(del.status).toBe(200);
+      const unwires = events().filter((e) => e.type === 'room.unwire');
+      expect(unwires).toHaveLength(1);
+      expect(unwires[0]).toMatchObject({ detail: { room: 'wire-audit', agentGroupId: b } });
+
+      // Wire it back: one more room.wire, no reason (a plain add).
+      expect((await post('/api/rooms/wire-audit/agents', { kind: 'existing', id: b })).status).toBe(200);
+      wires = events().filter((e) => e.type === 'room.wire');
+      expect(wires).toHaveLength(3);
+      expect(wires[2].detail).toEqual({ room: 'wire-audit', agentGroupId: b });
+
+      // A refused unwire (last agent left) writes nothing.
+      await fetch(`http://127.0.0.1:${port}/api/rooms/wire-audit/agents/${b}`, {
+        method: 'DELETE',
+        headers: { 'X-Webchat-CSRF': '1' },
+      });
+      const lastTry = await fetch(`http://127.0.0.1:${port}/api/rooms/wire-audit/agents/${a}`, {
+        method: 'DELETE',
+        headers: { 'X-Webchat-CSRF': '1' },
+      });
+      expect(lastTry.status).toBe(400);
+      expect(events().filter((e) => e.type === 'room.unwire')).toHaveLength(2);
+    } finally {
+      await server.stopWebchatServer(wc);
+    }
+  });
+
+  it('drops agent links when the agents no longer share a room, and keeps them while they do', async () => {
+    const { server, wc, port } = await bootLocalhost();
+    const send = (method: string, url: string, body?: unknown) =>
+      fetch(`http://127.0.0.1:${port}${url}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', 'X-Webchat-CSRF': '1' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const removedLinks = () =>
+      events()
+        .filter((e) => e.type === 'destination.remove' && e.detail.targetType === 'agent')
+        .map((e) => `${e.detail.agentGroupId}>${e.detail.targetId}`)
+        .sort();
+    try {
+      const one = await send('POST', '/api/rooms', {
+        name: 'Links One',
+        agents: [
+          { kind: 'new', name: 'Link A' },
+          { kind: 'new', name: 'Link B' },
+          { kind: 'new', name: 'Link C' },
+        ],
+      });
+      expect(one.status).toBe(200);
+      const [a, b, c] = ((await one.json()) as { agents: { id: string }[] }).agents.map((x) => x.id);
+      // A and B also share a second room.
+      expect(
+        (await send('POST', '/api/rooms', { name: 'Links Two', agents: [{ kind: 'new', name: 'Link D' }] })).status,
+      ).toBe(200);
+      for (const id of [a, b])
+        expect((await send('POST', '/api/rooms/links-two/agents', { kind: 'existing', id })).status).toBe(200);
+
+      // B leaves room one: B–C share nothing now and lose their links; A–B keep theirs (room two).
+      expect((await send('DELETE', `/api/rooms/links-one/agents/${b}`)).status).toBe(200);
+      expect(removedLinks()).toEqual([`${b}>${c}`, `${c}>${b}`].sort());
+
+      // Room two deleted: A–B and A/B–D no longer share a room.
+      expect((await send('DELETE', '/api/rooms/links-two')).status).toBe(200);
+      const after = removedLinks();
+      for (const l of [`${a}>${b}`, `${b}>${a}`]) expect(after).toContain(l);
+      // A–C still share room one.
+      expect(after).not.toContain(`${a}>${c}`);
+      expect(after).not.toContain(`${c}>${a}`);
+    } finally {
+      await server.stopWebchatServer(wc);
+    }
+  });
+
+  it('records room and permission changes, but not reads', async () => {
+    const { server, wc, port } = await bootLocalhost();
+    const send = (method: string, url: string, body?: unknown) =>
+      fetch(`http://127.0.0.1:${port}${url}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', 'X-Webchat-CSRF': '1' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    try {
+      const created = await send('POST', '/api/rooms', { name: 'Audit Two', agents: [{ kind: 'new', name: 'Two A' }] });
+      const { agents } = (await created.json()) as { agents: { id: string }[] };
+      expect(events().filter((e) => e.type === 'room.create')).toHaveLength(1);
+
+      expect((await send('PUT', '/api/rooms/audit-two/name', { name: 'Audit Renamed' })).status).toBe(200);
+      expect(events().filter((e) => e.type === 'room.rename')[0]).toMatchObject({
+        effect: 'ok',
+        detail: { id: 'audit-two' },
+      });
+
+      // A read on a split route writes nothing; the write beside it does.
+      await send('GET', `/api/agents/${agents[0].id}/env`);
+      expect(events().filter((e) => e.type === 'agent.env')).toHaveLength(0);
+
+      // A grant that fails validation is still recorded, as failed, with ids.
+      const g = await send('POST', '/api/permissions/grant', { userId: 'webchat:nobody', kind: 'bogus' });
+      expect(g.status).toBeGreaterThanOrEqual(400);
+      expect(events().filter((e) => e.type === 'permission.grant')[0]).toMatchObject({
+        effect: 'failed',
+        detail: { target: 'webchat:nobody', kind: 'bogus' },
+      });
+    } finally {
+      await server.stopWebchatServer(wc);
+    }
+  });
+
   it('leaves unaudited privileged routes alone', async () => {
     const { server, wc, port } = await bootLocalhost();
     try {

@@ -1,5 +1,5 @@
 diff --git a/src/channels/channel-registry.ts b/src/channels/channel-registry.ts
-index 692dde9d..9520a7c6 100644
+index 9f44fe3..a4a8a98 100644
 --- a/src/channels/channel-registry.ts
 +++ b/src/channels/channel-registry.ts
 @@ -5,6 +5,8 @@
@@ -11,10 +11,10 @@ index 692dde9d..9520a7c6 100644
  import type { ChannelDeliveryAdapter } from '../delivery.js';
  import { log } from '../log.js';
  
-@@ -106,12 +108,21 @@ export function createChannelDeliveryAdapter(): ChannelDeliveryAdapter {
-       content: string,
+@@ -107,12 +109,22 @@ export function createChannelDeliveryAdapter(): ChannelDeliveryAdapter {
        files?: OutboundFile[],
        instance?: string,
+       deliveryId?: string,
 +      // webchat hook: thread the producing session/agent so adapters can do
 +      // a2a loop-back attribution (senderAgentGroupId). Reversed by uninstall.
 +      source?: unknown,
@@ -23,18 +23,19 @@ index 692dde9d..9520a7c6 100644
        if (!adapter) {
          throw new MissingChannelAdapterError(channelType, instance);
        }
--      return adapter.deliver(platformId, threadId, { kind, content: JSON.parse(content), files });
+-      return adapter.deliver(platformId, threadId, { kind, content: JSON.parse(content), files, deliveryId });
 +      return adapter.deliver(platformId, threadId, {
 +        kind,
 +        content: JSON.parse(content),
 +        files,
++        deliveryId,
 +        senderSessionId: deliverySource(source)?.sessionId,
 +        senderAgentGroupId: deliverySource(source)?.agentGroupId,
 +      });
      },
      async setTyping(
        channelType: string,
-@@ -120,9 +131,20 @@ export function createChannelDeliveryAdapter(): ChannelDeliveryAdapter {
+@@ -121,9 +133,20 @@ export function createChannelDeliveryAdapter(): ChannelDeliveryAdapter {
        instance?: string,
        status?: string,
        statusKind?: 'auto' | 'agent',

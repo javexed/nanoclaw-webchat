@@ -45,6 +45,7 @@ import {
   upWorkload,
   withinApproval,
 } from './control.js';
+import { LOCAL_NODE } from './docker.js';
 import { diskUsed, gb } from './disk.js';
 import { egressOf } from './egress.js';
 import { workloadEgressRefusals } from '../../channels/webchat/workload-egress-refusals.js';
@@ -68,6 +69,7 @@ import {
 import { dayText } from './notify.js';
 import { isRouteKind, ROUTE_KIND_WORDS } from './gateway/publishing.js';
 import { describeShape, decodeApproved } from './shape.js';
+import { deleteSecret, hasSecrets, maskSecrets, secretNames, secretValues, setSecret } from './secrets.js';
 import { sleepAfterH } from './sleep.js';
 import {
   buildRegistries,
@@ -119,8 +121,31 @@ const view = (w: Workload, open?: string) => ({
   cpus: w.cpus,
   approved: `${w.approvedMemoryMb} MB / ${w.approvedCpus} CPUs`,
   expires: w.expiresAt ? new Date(w.expiresAt).toISOString().slice(0, 10) : null,
+  secrets: secretNames(w.id).map((x) => x.name),
   error: w.lastError,
 });
+
+/** Command output with a workload's secret values masked, whatever shape it has. */
+function maskOutput<T>(out: T, values: string[]): T {
+  if (!values.length) return out;
+  return JSON.parse(
+    maskSecrets(
+      JSON.stringify(out),
+      values.map((v) => JSON.stringify(v).slice(1, -1)),
+    ),
+  ) as T;
+}
+
+/** `--services` for a secret: a JSON array of the workload's own service names, or all. */
+function servicesOf(v: unknown, w: Workload): string[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || !v.every((x) => typeof x === 'string'))
+    throw new Error('--services must be a JSON array of service names');
+  const known = Object.keys(w.stack.compose.services);
+  const bad = v.filter((x) => !known.includes(x));
+  if (bad.length) throw new Error(`not a service of this workload: ${bad.join(', ')}`);
+  return v as string[];
+}
 
 /** A workload's runtime egress, as approved, and its recent refusals (newest first). */
 export function egressView(w: Workload): Record<string, unknown> {
@@ -405,7 +430,8 @@ registerResource({
           // An agent's up only runs from a card, which always pins.
           agent ? String(args.approved ?? '') : (args.approved as string | undefined),
         );
-        if (!pub || w.state !== 'running') return view(w);
+        // A redeploy that failed leaves the previous version running, with the error: nothing new to publish.
+        if (!pub || w.state !== 'running' || w.lastError) return view(w);
         // The stack is the one the card pinned (upWorkload refused any other), so is its service.
         const input: ExposeInput = { ...pub, ...publishTarget(w.stack.compose.services, pub.service, pub.port) };
         try {
@@ -452,13 +478,19 @@ registerResource({
       access: 'open',
       description: 'Recent logs of a workload, or of one service.',
       args: [GROUP, NAME, SERVICE, { name: 'tail', type: 'number', description: 'Lines (default 200, max 2000).' }],
-      handler: async (args, ctx) =>
-        logsWorkload(
-          groupOf(args, ctx),
-          str(args.name, 'name'),
+      handler: async (args, ctx) => {
+        const group = groupOf(args, ctx);
+        const name = str(args.name, 'name');
+        const out = await logsWorkload(
+          group,
+          name,
           args.service ? String(args.service) : undefined,
           args.tail ? Number(args.tail) : 200,
-        ),
+        );
+        // An app that prints its own key must not hand it to the agent.
+        const w = await findWorkload(group, name);
+        return w ? maskOutput(out, secretValues(w.id)) : out;
+      },
     },
     exec: {
       access: 'open',
@@ -474,7 +506,14 @@ registerResource({
         const cmd = args.command;
         if (!Array.isArray(cmd) || !cmd.every((c) => typeof c === 'string'))
           throw new Error('--command must be a JSON array of strings');
-        return execWorkload(groupOf(args, ctx), str(args.name, 'name'), str(args.service, 'service'), cmd as string[]);
+        const group = groupOf(args, ctx);
+        const name = str(args.name, 'name');
+        const w = await findWorkload(group, name);
+        // A shell in the stack could print its secrets: only an owner, from the host, while it has any.
+        if (w && ctx.caller === 'agent' && hasSecrets(w.id))
+          throw new Error(`${name} has secrets, so exec is for owners only (from the host)`);
+        const out = await execWorkload(group, name, str(args.service, 'service'), cmd as string[]);
+        return w ? maskOutput(out, secretValues(w.id)) : out;
       },
     },
     stop: {
@@ -674,6 +713,70 @@ registerResource({
       },
       handler: async (args, ctx) =>
         view(await restoreWorkload(groupOf(args, ctx), str(args.name, 'name'), str(args.backup, 'backup'))),
+    },
+    secrets: {
+      access: 'open',
+      description:
+        "Names of a workload's secrets, and which services get each (values are never shown). An owner sets them on the host.",
+      args: [GROUP, NAME],
+      handler: async (args, ctx) => {
+        const name = str(args.name, 'name');
+        const w = await findWorkload(groupOf(args, ctx), name);
+        if (!w) throw new Error(`you have no workload named "${name}"`);
+        return { workload: name, secrets: secretNames(w.id) };
+      },
+    },
+    'secret-set': {
+      access: 'open',
+      hostOnly: true,
+      description:
+        'Set a workload secret: an environment variable its containers get, kept outside the workspace (host only). Central only. While it has any, the stack is pinned whole and its next deploy needs a new approval.',
+      args: [
+        { ...GROUP, required: true },
+        NAME,
+        { name: 'secret', type: 'string', required: true, description: 'Variable name, e.g. API_KEY.' },
+        { name: 'value', type: 'string', required: true, description: 'The value.' },
+        { name: 'services', type: 'json', description: 'Only these services, as a JSON array (default: all).' },
+      ],
+      handler: async (args) => {
+        const name = str(args.name, 'name');
+        const w = await findWorkload(str(args.group, 'group'), name);
+        if (!w) throw new Error(`no workload named ${name}`);
+        if (w.node !== LOCAL_NODE) throw new Error(`${name} runs on a worker, and secrets run on central only`);
+        setSecret(w.id, str(args.secret, 'secret'), String(args.value ?? ''), servicesOf(args.services, w));
+        // Names only, never the value.
+        audit({
+          type: 'workload.secret',
+          actor: 'host',
+          effect: 'allow',
+          detail: { workload: w.id, set: String(args.secret) },
+        });
+        return { workload: name, secrets: secretNames(w.id) };
+      },
+    },
+    'secret-delete': {
+      access: 'open',
+      hostOnly: true,
+      description: 'Remove a workload secret (host only). Applies at its next deploy.',
+      args: [
+        { ...GROUP, required: true },
+        NAME,
+        { name: 'secret', type: 'string', required: true, description: 'Variable name.' },
+      ],
+      handler: async (args) => {
+        const name = str(args.name, 'name');
+        const w = await findWorkload(str(args.group, 'group'), name);
+        if (!w) throw new Error(`no workload named ${name}`);
+        const removed = deleteSecret(w.id, str(args.secret, 'secret'));
+        if (removed)
+          audit({
+            type: 'workload.secret',
+            actor: 'host',
+            effect: 'allow',
+            detail: { workload: w.id, removed: String(args.secret) },
+          });
+        return { workload: name, removed, secrets: secretNames(w.id) };
+      },
     },
     'quota-set': {
       access: 'open',
