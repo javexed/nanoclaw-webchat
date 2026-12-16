@@ -91,7 +91,7 @@ import { buildApprovalTriageView, maybePrejudgeApproval } from '../../modules/ap
 import { approveAdminModelSwitch, noteHumanMessage } from './admin-model-switch.js';
 import { startReconcileLoop, stopReconcileLoop } from './reconcile.js';
 import { deliveryKey, storeAgentDelivery } from './agent-delivery.js';
-import { limitResetsAtOf, setLimitRetryInbound } from './limit-retry.js';
+import { autoScheduleLimitRetry, limitResetsAtOf, setLimitRetryInbound } from './limit-retry.js';
 import { replyPreviewFrame } from './reply-preview.js';
 import { servedModelOf } from './served-model.js';
 import { failureNoticeText, recordTurnMessage } from './turn-traces.js';
@@ -315,6 +315,11 @@ function createAdapter(): ChannelAdapter {
         limitResetsAt: limitResetsAtOf(message.content),
         servedModel: servedModelOf(message.content),
       });
+      // A limit notice schedules its own retry; the notice offers Cancel.
+      if (storedMessageId && limitResetsAtOf(message.content) != null)
+        await autoScheduleLimitRetry(roomId, storedMessageId).catch((err) =>
+          log.warn('Webchat: automatic limit retry failed', { roomId, err: String(err) }),
+        );
       // Awaited so the turn's trace links this reply before the same tick reads its 'done'.
       if (storedMessageId)
         await recordTurnMessage(
