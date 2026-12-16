@@ -3396,10 +3396,10 @@ var LimitRetry_default = /* @__PURE__ */ defineComponent({
 	props: { row: {} },
 	setup(__props) {
 		/**
-		* On a rate-limit notice that says when the limit resets: "Retry at <time>"
-		* schedules the server to re-send your last message in this thread then. While
-		* one is pending it shows instead, with Cancel for who scheduled it or a room
-		* admin. Pure logic in limit-retry.ts.
+		* On a rate-limit notice that says when the limit resets: the server schedules
+		* a re-send of the thread's last message then, shown as "Retrying at <time>"
+		* with Cancel for its sender or a room admin. Once cancelled, "Retry at <time>"
+		* schedules it again. Pure logic in limit-retry.ts.
 		*/
 		const props = __props;
 		const busy = ref(false);
