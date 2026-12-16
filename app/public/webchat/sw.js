@@ -146,9 +146,13 @@ function offlineResponse() {
 }
 
 self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  // Other origins are never ours: the browser fetches them under the page's
+  // CSP (this worker's own policy is connect-src 'self', so re-fetching here
+  // would block the page's probes of derp1.tailscale.com / gstatic.com).
+  if (self.location && url.origin !== self.location.origin) return;
   if (e.request.url.includes('/api/') || e.request.url.includes('/ws')) return;
 
-  const url = new URL(e.request.url);
   // The sign-in front door's own endpoints (EasyAuth's /.auth/login, /.auth/refresh, …): never ours to answer.
   if (url.pathname.startsWith('/.auth/')) return;
 

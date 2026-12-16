@@ -66,6 +66,30 @@ describe('sw.js page loads', () => {
     expect(await load(async () => Promise.reject(new TypeError('offline')))('https://chat.example/')).toBe(shell);
   }, 10_000);
 
+  it('leaves other origins, the API, sockets and published apps to the browser', () => {
+    const handlers: Record<string, (e: unknown) => void> = {};
+    vm.runInNewContext(SW, {
+      self: {
+        addEventListener: (n: string, fn: (e: unknown) => void) => (handlers[n] = fn),
+        skipWaiting: () => {},
+        location: { origin: 'https://chat.example' },
+      },
+      URL,
+    });
+    for (const url of [
+      'https://derp1.tailscale.com/generate_204',
+      'https://www.gstatic.com/generate_204',
+      'https://chat.example/api/rooms',
+      'https://chat.example/ws',
+      'https://chat.example/ws/apps/x/~t/s',
+      'https://chat.example/apps/x/~t/a.js',
+    ]) {
+      let answered = false;
+      handlers.fetch!({ request: { url, mode: 'cors' }, respondWith: () => (answered = true) });
+      expect(answered, url).toBe(false);
+    }
+  });
+
   it("leaves the front door's own endpoints to the browser", () => {
     let answered = false;
     const handlers: Record<string, (e: unknown) => void> = {};
