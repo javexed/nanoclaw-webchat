@@ -56,3 +56,14 @@ describe('computeSwCacheVersion', () => {
     expect(computeSwCacheVersion(path.join(dir, 'does-not-exist'))).toBe('nanoclaw-chat-dev');
   });
 });
+
+describe('computeSwAssetHashes', () => {
+  it('hashes every served file but sw.js, by path, as sw.js checks them', async () => {
+    const { createHash } = await import('crypto');
+    const { computeSwAssetHashes } = await import('./server.js');
+    const h = computeSwAssetHashes(dir);
+    expect(Object.keys(h).sort()).toEqual(['/app.js', '/index.html', '/style.css']);
+    expect(h['/app.js']).toBe(createHash('sha256').update('console.log(1);').digest('base64'));
+    expect(computeSwAssetHashes(path.join(dir, 'nope'))).toEqual({});
+  });
+});

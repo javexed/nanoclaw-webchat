@@ -74,7 +74,10 @@ function clearStaleChunks(): void {
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.htm': 'text/html; charset=utf-8',
-  '.js': 'application/javascript',
+  // Never a script type: an uploaded .js must not run as NanoClaw's own
+  // (script-src 'self'), nor be registered as a service worker. With nosniff,
+  // text/plain is neither. (.mjs, .xml and the rest have no entry: octet-stream.)
+  '.js': 'text/plain; charset=utf-8',
   '.css': 'text/css',
   '.json': 'application/json',
   '.png': 'image/png',
