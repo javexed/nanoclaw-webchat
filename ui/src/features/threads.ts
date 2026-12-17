@@ -11,6 +11,7 @@ import { apiJson, loadErrorText } from '../core/api.js';
 import { createApp } from 'vue';
 import ThreadSwitcher from './ThreadSwitcher.vue';
 import { openThreadMenuId, threadUndo } from './room-list-state.js';
+import { flushOutbox } from './outbox.js';
 
 /** Supplied by provideThreadsDeps in composition-root.ts. `any` marks a signature not
  *  yet typed, not an opt-out of checking. */
@@ -102,6 +103,7 @@ function openThread(threadId?: any) {
   // ws.ts's rejoin carries this thread when the socket comes up.
   if (state.ws && state.ws.readyState === WebSocket.OPEN) {
     state.ws.send(JSON.stringify({ type: 'join', room_id: state.currentRoom, thread_id: threadId }));
+    flushOutbox();
   }
   updateThreadSyncControls();
 }

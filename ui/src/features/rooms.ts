@@ -18,6 +18,7 @@ import { learnTurnToolCount, roomAutoLearn, roomFilter, selectedRoomId, showArch
 import { transcriptEmpty } from './transcript-state.js';
 import { beginTranscriptSwitch } from './transcript.js';
 import { autoReadEnabled, setAutoRead, stopTts, ttsOffered } from './voice.js';
+import { flushOutbox } from './outbox.js';
 
 /** Supplied by provideRoomsDeps in composition-root.ts. `any` marks a signature not
  *  yet typed, not an opt-out of checking. */
@@ -301,6 +302,7 @@ export function joinRoom(roomId?: any, roomName?: any, jumpMessageId?: any, init
   // Skipping is safe: ws.ts re-joins state.currentRoom on auth success.
   if (state.ws && state.ws.readyState === WebSocket.OPEN) {
     state.ws.send(JSON.stringify({ type: 'join', room_id: roomId, thread_id: state.currentThread }));
+    flushOutbox();
   }
   loadThreadList(roomId);
   localStorage.setItem('lastRoom', roomId);

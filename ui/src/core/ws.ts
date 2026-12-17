@@ -52,6 +52,7 @@ import {
 } from '../features/transcript.js';
 import { fetchApprovals, handleApprovalEvent, handleApprovalResolvedEvent } from '../features/approvals.js';
 import { handleSkillDraftReview, refreshDraftBadge } from '../features/skills.js';
+import { flushOutbox } from '../features/outbox.js';
 
 /** Supplied by provideWsDeps in composition-root.ts. Types check the shapes;
  *  check:deps checks that each one is actually supplied. */
@@ -214,6 +215,8 @@ export function connect() {
           state.ws?.send(
             JSON.stringify({ type: 'join', room_id: state.currentRoom, thread_id: state.currentThread || 'main' }),
           );
+          // Messages sent while disconnected go out now, after the join (outbox.ts).
+          flushOutbox();
           if (state.lastSeenMessageId) {
             apiJson(`/api/rooms/${state.currentRoom}/messages?after_id=${state.lastSeenMessageId}`)
               .then((missed) => {

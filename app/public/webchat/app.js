@@ -7356,6 +7356,46 @@ var ThreadSwitcher_default = /* @__PURE__ */ defineComponent({
 		};
 	}
 });
+// src/features/outbox.ts
+/** The status a queued message shows until it goes out. */
+var QUEUED_STATUS = "Waiting to send";
+var queue = [];
+function queueSend(q) {
+	queue.push(q);
+}
+/** Remove and return the room thread's queued messages, oldest first. */
+function takeQueuedFor(roomId, threadId) {
+	const out = [];
+	for (let i = 0; i < queue.length;) {
+		const q = queue[i];
+		if (q.roomId === roomId && q.threadId === threadId) {
+			out.push(q);
+			queue.splice(i, 1);
+		} else i++;
+	}
+	return out;
+}
+/**
+* Send what is queued for the open room and thread. Call it right after a
+* join goes out on an open socket. Each message's bubble moves from
+* "Waiting to send" to the sent tick; its echo then upgrades it as usual.
+*/
+function flushOutbox() {
+	const ws = state.ws;
+	if (!ws || ws.readyState !== WebSocket.OPEN || !state.currentRoom) return 0;
+	const due = takeQueuedFor(state.currentRoom, state.currentThread || "main");
+	for (const q of due) {
+		ws.send(JSON.stringify({
+			type: "message",
+			content: q.text,
+			client_id: q.clientId,
+			thread_id: q.threadId
+		}));
+		const row = state.pendingMessages.get(q.clientId);
+		if (row) row.status = "✓";
+	}
+	return due.length;
+}
 // src/features/threads.ts
 var deps$13 = {};
 /** Wire the composition-root helpers this module calls. Call once at startup. */
@@ -7410,11 +7450,14 @@ function openThread(threadId) {
 	localStorage.setItem("lastThread:" + state.currentRoom, threadId);
 	state.threadUnread.delete(threadId);
 	beginTranscriptSwitch();
-	if (state.ws && state.ws.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify({
-		type: "join",
-		room_id: state.currentRoom,
-		thread_id: threadId
-	}));
+	if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+		state.ws.send(JSON.stringify({
+			type: "join",
+			room_id: state.currentRoom,
+			thread_id: threadId
+		}));
+		flushOutbox();
+	}
 	updateThreadSyncControls();
 }
 function updateThreadSyncControls() {
@@ -8397,11 +8440,14 @@ function joinRoom(roomId, roomName, jumpMessageId, initialThread) {
 	state.threadUnread.clear();
 	state.threadCache.delete(roomId);
 	updateThreadSyncControls();
-	if (state.ws && state.ws.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify({
-		type: "join",
-		room_id: roomId,
-		thread_id: state.currentThread
-	}));
+	if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+		state.ws.send(JSON.stringify({
+			type: "join",
+			room_id: roomId,
+			thread_id: state.currentThread
+		}));
+		flushOutbox();
+	}
 	loadThreadList(roomId);
 	localStorage.setItem("lastRoom", roomId);
 	$("#room-name").textContent = `#${roomId}`;
@@ -9428,22 +9474,25 @@ function sendCurrentMessage() {
 		setTimeout(() => broadcastSessionCommand(bulk), 0);
 		return;
 	}
-	if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-		showToast("Not connected — try again in a moment.", { kind: "error" });
-		return;
-	}
 	const clientId = `local-${++clientMsgSeq}-${Date.now()}`;
-	state.ws.send(JSON.stringify({
+	const online = !!state.ws && state.ws.readyState === WebSocket.OPEN;
+	if (online) state.ws.send(JSON.stringify({
 		type: "message",
 		content: text,
 		client_id: clientId,
 		thread_id: state.currentThread
 	}));
+	else queueSend({
+		clientId,
+		roomId: state.currentRoom,
+		threadId: state.currentThread || "main",
+		text
+	});
 	const row = appendMessage({
 		sender: state.myIdentity,
 		sender_type: "user",
 		content: text
-	}, "✓");
+	}, online ? "✓" : QUEUED_STATUS);
 	if (row) {
 		row.roomId = state.currentRoom;
 		row.threadId = state.currentThread;
@@ -24060,6 +24109,7 @@ function connect() {
 						room_id: state.currentRoom,
 						thread_id: state.currentThread || "main"
 					}));
+					flushOutbox();
 					if (state.lastSeenMessageId) apiJson(`/api/rooms/${state.currentRoom}/messages?after_id=${state.lastSeenMessageId}`).then((missed) => {
 						if (missed.length > 0) {
 							const wasNearBottom = isNearBottom();
