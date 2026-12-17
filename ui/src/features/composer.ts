@@ -17,6 +17,7 @@ import { clearComposeOrigin } from './compose-prefill.js';
 import { createApp } from 'vue';
 import SlashMenu from './SlashMenu.vue';
 import { slashActiveIndex, slashRows } from './slash-menu-state.js';
+import { QUEUED_STATUS, queueSend } from './outbox.js';
 
 let roomMentionPeople: any[] = []; // current room's human members as @ autocomplete candidates
 
@@ -311,17 +312,24 @@ export function sendCurrentMessage() {
     setTimeout(() => broadcastSessionCommand(bulk), 0);
     return;
   }
-  // ws.send on a CONNECTING/CLOSING socket throws or silently drops; bail and
-  // keep the input so the user can resend once reconnected.
-  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-    showToast('Not connected — try again in a moment.', { kind: 'error' });
-    return;
-  }
   const clientId = `local-${++clientMsgSeq}-${Date.now()}`;
-  state.ws.send(JSON.stringify({ type: 'message', content: text, client_id: clientId, thread_id: state.currentThread }));
+  // ws.send on a CONNECTING/CLOSING socket throws or silently drops, so a
+  // message sent while disconnected waits in the outbox and goes out after the
+  // reconnect rejoins this room and thread (outbox.ts).
+  const online = !!state.ws && state.ws.readyState === WebSocket.OPEN;
+  if (online) {
+    state.ws!.send(
+      JSON.stringify({ type: 'message', content: text, client_id: clientId, thread_id: state.currentThread }),
+    );
+  } else {
+    queueSend({ clientId, roomId: state.currentRoom, threadId: state.currentThread || 'main', text });
+  }
   // The optimistic echo hands the WS layer a ROW, not a DOM node: the echo
   // upgrades it in place (status ✓→✓✓, the server id, the delete button).
-  const row = appendMessage({ sender: state.myIdentity, sender_type: 'user', content: text }, '✓');
+  const row = appendMessage(
+    { sender: state.myIdentity, sender_type: 'user', content: text },
+    online ? '✓' : QUEUED_STATUS,
+  );
   if (row) {
     // Stamp where this was sent. The history handler carries still-pending rows
     // across its list wipe, and without this it could not tell a row sent HERE
