@@ -7450,14 +7450,12 @@ function openThread(threadId) {
 	localStorage.setItem("lastThread:" + state.currentRoom, threadId);
 	state.threadUnread.delete(threadId);
 	beginTranscriptSwitch();
-	if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-		state.ws.send(JSON.stringify({
-			type: "join",
-			room_id: state.currentRoom,
-			thread_id: threadId
-		}));
-		flushOutbox();
-	}
+	if (state.ws && state.ws.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify({
+		type: "join",
+		room_id: state.currentRoom,
+		thread_id: threadId
+	}));
+	flushOutbox();
 	updateThreadSyncControls();
 }
 function updateThreadSyncControls() {
@@ -8440,14 +8438,12 @@ function joinRoom(roomId, roomName, jumpMessageId, initialThread) {
 	state.threadUnread.clear();
 	state.threadCache.delete(roomId);
 	updateThreadSyncControls();
-	if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-		state.ws.send(JSON.stringify({
-			type: "join",
-			room_id: roomId,
-			thread_id: state.currentThread
-		}));
-		flushOutbox();
-	}
+	if (state.ws && state.ws.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify({
+		type: "join",
+		room_id: roomId,
+		thread_id: state.currentThread
+	}));
+	flushOutbox();
 	loadThreadList(roomId);
 	localStorage.setItem("lastRoom", roomId);
 	$("#room-name").textContent = `#${roomId}`;

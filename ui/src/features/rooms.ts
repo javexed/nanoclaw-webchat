@@ -302,8 +302,10 @@ export function joinRoom(roomId?: any, roomName?: any, jumpMessageId?: any, init
   // Skipping is safe: ws.ts re-joins state.currentRoom on auth success.
   if (state.ws && state.ws.readyState === WebSocket.OPEN) {
     state.ws.send(JSON.stringify({ type: 'join', room_id: roomId, thread_id: state.currentThread }));
-    flushOutbox();
   }
+  // Messages sent while disconnected go out after the join (outbox.ts; it
+  // checks the socket is open itself).
+  flushOutbox();
   loadThreadList(roomId);
   localStorage.setItem('lastRoom', roomId);
   $('#room-name')!.textContent = `#${roomId}`;

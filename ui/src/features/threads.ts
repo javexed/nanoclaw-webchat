@@ -103,8 +103,10 @@ function openThread(threadId?: any) {
   // ws.ts's rejoin carries this thread when the socket comes up.
   if (state.ws && state.ws.readyState === WebSocket.OPEN) {
     state.ws.send(JSON.stringify({ type: 'join', room_id: state.currentRoom, thread_id: threadId }));
-    flushOutbox();
   }
+  // Messages sent while disconnected go out after the join (outbox.ts; it
+  // checks the socket is open itself).
+  flushOutbox();
   updateThreadSyncControls();
 }
 
