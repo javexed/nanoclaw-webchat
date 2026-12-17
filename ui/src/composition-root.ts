@@ -270,6 +270,7 @@ import {
 import { provideWsDeps } from './core/ws.js';
 
 import { provideTranscriptDeps, wireScrollTracking, wireTranscriptPanel } from './features/transcript.js';
+import { wireRoomSwipe } from './features/room-swipe-wire.js';
 import { wireResizer } from './core/resizer.js';
 import { mountAttachmentDrawer } from './features/attachment-drawer.js';
 import { attachmentDrawerPopstate } from './features/attachment-drawer-state.js';
@@ -500,6 +501,7 @@ wireUserCredsOauth();
 
 wireScrollTracking();
 wireTranscriptPanel();
+wireRoomSwipe();
 wireResizer({
   handle: $('#sidebar-resizer')!,
   target: $('#sidebar')!,

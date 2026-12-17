@@ -4,13 +4,22 @@
  * [chevron], name, [mention], [unread count], [pin], [thread input], actions, [thread list],
  * [kebab menu last].
  */
-import { computed } from 'vue';
+import { computed, watchEffect } from 'vue';
 import { state } from '../core/state.js';
 import { lucide } from '../core/dom.js';
 import { formatUnreadCount } from '../core/unread.js';
 import ThreadRows from './ThreadRows.vue';
 import ThreadNameInput from './ThreadNameInput.vue';
-import { draggedPinId, dropMarker, openMenuRoomId, roomFilter, roomSortAz, showArchived, showHidden } from './room-list-state.js';
+import {
+  draggedPinId,
+  dropMarker,
+  openMenuRoomId,
+  roomFilter,
+  roomNavOrder,
+  roomSortAz,
+  showArchived,
+  showHidden,
+} from './room-list-state.js';
 
 const props = defineProps<{
   activityOf: (r: any) => number;
@@ -85,6 +94,11 @@ const rendered = computed(() => [
   ...groups.value.unpinned,
   ...(showArchived.value ? groups.value.archived : []),
 ]);
+
+// Swiping between rooms follows this list exactly (room-swipe.ts).
+watchEffect(() => {
+  roomNavOrder.value = rendered.value.map((r: any) => r.id);
+});
 
 /** Index within the pinned group — drives Move up / Move down availability. */
 const pinIndex = (id: string) => groups.value.pinned.findIndex((r: any) => r.id === id);
