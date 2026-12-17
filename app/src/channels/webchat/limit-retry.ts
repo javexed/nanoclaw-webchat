@@ -1,7 +1,9 @@
 /**
  * "Retry when the limit lifts": when an agent's reply is a rate-limit notice
  * that says when the limit resets, the person who hit it can have their last
- * message in that thread sent again at the reset.
+ * message in that thread sent again at the reset. The notice schedules this
+ * on its own for the thread's last person (autoScheduleLimitRetry); they or a
+ * room admin can cancel it, and the notice then offers it again.
  *
  * The runner writes the reset beside the notice's text (`limitResetsAt`,
  * container limit-reset.ts); deliver() stores it on the notice row. Scheduling
@@ -162,6 +164,37 @@ export async function scheduleLimitRetry(
   }
   await announce(roomId, retry.thread_id, retry.notice_id, retry.retry_at, retry.sender);
   return { ok: true, retry };
+}
+
+/**
+ * Schedule the retry on its own when a notice arrives, for the last person
+ * who wrote in the notice's thread: the message that ran into the limit is
+ * sent again once it lifts, unless someone cancels it. Nothing happens when
+ * the thread already has a retry pending, the reset has passed, or no person
+ * wrote there.
+ */
+export async function autoScheduleLimitRetry(
+  roomId: string,
+  noticeId: string,
+  now = Date.now(),
+): Promise<ScheduleResult | null> {
+  const notice = (await getDb().get(
+    `SELECT thread_id, created_at FROM webchat_messages WHERE id = ? AND room_id = ? AND limit_resets_at IS NOT NULL`,
+    noticeId,
+    roomId,
+  )) as { thread_id: string; created_at: number } | undefined;
+  if (!notice) return null;
+  const last = (await getDb().get(
+    `SELECT sender_user_id FROM webchat_messages
+      WHERE room_id = ? AND thread_id = ? AND sender_user_id IS NOT NULL AND sender_type != 'agent'
+        AND message_type = 'text' AND created_at <= ?
+      ORDER BY created_at DESC, id DESC LIMIT 1`,
+    roomId,
+    notice.thread_id,
+    notice.created_at,
+  )) as { sender_user_id: string } | undefined;
+  if (!last) return null;
+  return scheduleLimitRetry(roomId, noticeId, last.sender_user_id, now);
 }
 
 /** Cancel the thread's pending retry: its scheduler, or an admin of the room. */
