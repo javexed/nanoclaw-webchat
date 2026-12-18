@@ -24,6 +24,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { CONTAINER_RUNTIME_BIN } from '../src/container-runtime.js';
+import { readEnvFile } from '../src/env.js';
 import { getDefaultContainerImage } from '../src/install-slug.js';
 import { getCredentialStore, type GatewayCredentialTarget } from '../setup/gateways/credential-store.js';
 import { upsertEnvVar } from '../setup/set-env.js';
@@ -70,6 +71,7 @@ export type CopilotLoginErrorCode =
   | 'no-token'
   | 'rejected'
   | 'no-seat'
+  | 'not-allowed'
   | 'gateway'
   /** A cancel landed while the credential was being stored: it is in the gateway, nothing else is. */
   | 'saved-cancelled';
@@ -96,6 +98,49 @@ export function parseCopilotAccount(body: unknown): CopilotAccount {
     throw new CopilotLoginError('no-seat', 'Copilot chat is disabled for this account');
   }
   return { apiUrl: url.origin, plan: String(data.copilot_plan ?? 'unknown') };
+}
+
+/**
+ * Which accounts this install accepts. Install settings, both optional:
+ * COPILOT_ALLOWED_PLANS (comma list of `copilot_plan` values, e.g.
+ * `business,enterprise`) and COPILOT_LOGIN_SUFFIX (e.g. `_acme`, the suffix
+ * of an Enterprise Managed Users login). Unset accepts any account.
+ */
+export interface CopilotAccountPolicy {
+  readonly plans: readonly string[] | null;
+  readonly loginSuffix: string | null;
+}
+
+export const COPILOT_POLICY_KEYS = ['COPILOT_ALLOWED_PLANS', 'COPILOT_LOGIN_SUFFIX'] as const;
+
+export function copilotAccountPolicy(env: Record<string, string | undefined>): CopilotAccountPolicy {
+  const plans = (env.COPILOT_ALLOWED_PLANS ?? '')
+    .split(',')
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean);
+  const suffix = env.COPILOT_LOGIN_SUFFIX?.trim();
+  return { plans: plans.length ? plans : null, loginSuffix: suffix || null };
+}
+
+/** Refuse an account the install's policy does not accept. Runs before anything is stored. */
+export function checkCopilotAccount(
+  account: CopilotAccount,
+  login: string | null,
+  policy?: CopilotAccountPolicy,
+): void {
+  if (policy?.plans && !policy.plans.includes(account.plan.toLowerCase())) {
+    throw new CopilotLoginError(
+      'not-allowed',
+      `Copilot plan '${account.plan}' not allowed (allowed: ${policy.plans.join(', ')}).`,
+    );
+  }
+  const suffix = policy?.loginSuffix;
+  if (suffix && !login?.toLowerCase().endsWith(suffix.toLowerCase())) {
+    throw new CopilotLoginError(
+      'not-allowed',
+      login ? `GitHub account '${login}' not allowed (needs *${suffix}).` : `Sign in with a *${suffix} account.`,
+    );
+  }
 }
 
 /** The Copilot CLI's config.json starts with `//` comment lines. */
@@ -264,6 +309,8 @@ export interface CopilotLoginDeps {
   writeEnv(key: string, value: string): void;
   emit(event: CopilotLoginEvent): void;
   timeoutMs: number;
+  /** The install's account policy; absent accepts any account. */
+  policy?: CopilotAccountPolicy;
 }
 
 export function defaultStartLogin(root: string) {
@@ -306,6 +353,8 @@ export function defaultStartLogin(root: string) {
 }
 
 function defaultDeps(root: string, json: boolean): CopilotLoginDeps {
+  const fileEnv = readEnvFile([...COPILOT_POLICY_KEYS], root);
+  const env = Object.fromEntries(COPILOT_POLICY_KEYS.map((k) => [k, process.env[k] ?? fileEnv[k]]));
   return {
     root,
     tmpRoot: os.tmpdir(),
@@ -318,6 +367,7 @@ function defaultDeps(root: string, json: boolean): CopilotLoginDeps {
     writeEnv: (key, value) => upsertEnvVar(key, value, root),
     emit: json ? (event) => console.log(JSON.stringify(event)) : humanEmit,
     timeoutMs: LOGIN_TIMEOUT_MS,
+    policy: copilotAccountPolicy(env),
   };
 }
 
@@ -419,6 +469,7 @@ export async function connectCopilot(deps: CopilotLoginDeps, signal?: AbortSigna
     if (signal?.aborted) throw cancelled();
     deps.emit({ event: 'status', message: 'Checking the Copilot seat…' });
     const account = await verifyCopilotToken(found.token, deps.fetch);
+    checkCopilotAccount(account, found.login, deps.policy);
     if (signal?.aborted) throw cancelled();
     try {
       await deps.saveTokens(account.apiUrl, found.token);

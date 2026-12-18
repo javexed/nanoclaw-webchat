@@ -226,6 +226,24 @@ describe('opening an HTML file as a file', () => {
     expect(out.headers['Content-Security-Policy']).toBe("frame-ancestors 'self'");
   });
 
+  it('never serves a script type: an uploaded .js is text/plain, .mjs and .xml octet-stream; .svg stays sandboxed', async () => {
+    const want: Record<string, RegExp> = {
+      'a.js': /^text\/plain/,
+      'a.mjs': /^application\/octet-stream$/,
+      'a.xml': /^application\/octet-stream$/,
+      'a.svg': /^image\/svg\+xml$/,
+    };
+    for (const [name, type] of Object.entries(want)) {
+      fs.writeFileSync(path.join(uploadsDir(ROOM), name), 'self.oninstall=1');
+      const { res, out, done } = capture();
+      handleFileServe(res, ROOM, name);
+      await done;
+      expect(String(out.headers['Content-Type']), name).toMatch(type);
+      expect(out.headers['X-Content-Type-Options'], name).toBe('nosniff');
+      expect(String(out.headers['Content-Security-Policy']), name).toMatch(/^sandbox\b/);
+    }
+  });
+
   it("types an agent's .html file as text/html", () => {
     expect(guessMime('report.html')).toBe('text/html');
     expect(guessMime('REPORT.HTM')).toBe('text/html');

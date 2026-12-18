@@ -11,7 +11,9 @@ import {
   COPILOT_GITHUB_SECRET,
   LOGIN_DIR_PREFIX,
   accountRecordPath,
+  checkCopilotAccount,
   connectCopilot,
+  copilotAccountPolicy,
   copilotApiTarget,
   copilotGitHubTarget,
   extractCopilotToken,
@@ -43,6 +45,37 @@ describe('parseCopilotAccount', () => {
     expect(() =>
       parseCopilotAccount({ chat_enabled: false, endpoints: { api: 'https://api.business.githubcopilot.com' } }),
     ).toThrow('disabled');
+  });
+});
+
+describe('copilotAccountPolicy', () => {
+  it('is open when unset, and normalises the plan list', () => {
+    expect(copilotAccountPolicy({})).toEqual({ plans: null, loginSuffix: null });
+    expect(copilotAccountPolicy({ COPILOT_ALLOWED_PLANS: ' ', COPILOT_LOGIN_SUFFIX: '' })).toEqual({
+      plans: null,
+      loginSuffix: null,
+    });
+    expect(
+      copilotAccountPolicy({ COPILOT_ALLOWED_PLANS: 'Business, enterprise,', COPILOT_LOGIN_SUFFIX: '_acme' }),
+    ).toEqual({ plans: ['business', 'enterprise'], loginSuffix: '_acme' });
+  });
+});
+
+describe('checkCopilotAccount', () => {
+  const business = { apiUrl: 'https://api.business.githubcopilot.com', plan: 'business' };
+  const policy = copilotAccountPolicy({ COPILOT_ALLOWED_PLANS: 'business,enterprise', COPILOT_LOGIN_SUFFIX: '_acme' });
+
+  it('accepts anything without a policy, and a matching account with one', () => {
+    expect(() => checkCopilotAccount({ ...business, plan: 'individual' }, 'octo')).not.toThrow();
+    expect(() => checkCopilotAccount(business, 'octo_ACME', policy)).not.toThrow();
+  });
+
+  it('refuses another plan, another login, or an unknown login', () => {
+    expect(() => checkCopilotAccount({ ...business, plan: 'individual' }, 'octo_acme', policy)).toThrow(
+      /plan 'individual' not allowed/,
+    );
+    expect(() => checkCopilotAccount(business, 'octo', policy)).toThrow(/'octo' not allowed/);
+    expect(() => checkCopilotAccount(business, null, policy)).toThrow(/_acme account/);
   });
 });
 
@@ -296,6 +329,19 @@ describe('connectCopilot', () => {
     });
     await expect(connectCopilot(d)).rejects.toMatchObject({ code: 'no-seat' });
     expect(saved).toEqual([]);
+  });
+
+  it.each([
+    ['plan', { COPILOT_ALLOWED_PLANS: 'enterprise' }],
+    ['login', { COPILOT_LOGIN_SUFFIX: '_acme' }],
+  ])('refuses an account outside the install policy (%s) before storing anything', async (_what, env) => {
+    const { d, saved, env: written } = deps('ok', { policy: copilotAccountPolicy(env) });
+    await expect(connectCopilot(d)).rejects.toMatchObject({ code: 'not-allowed' });
+    expect(events.at(-1)).toMatchObject({ event: 'error', code: 'not-allowed' });
+    expect(saved).toEqual([]);
+    expect(written).toEqual({});
+    expect(fs.existsSync(accountRecordPath(d.root))).toBe(false);
+    expect(leftovers()).toEqual([]);
   });
 
   it('a cancel during the save records nothing and says the credential is stored', async () => {

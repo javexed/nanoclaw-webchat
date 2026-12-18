@@ -718,6 +718,14 @@ async function handleHttp(
     res.end('This server does not answer to that host name. Add it to WEBCHAT_ALLOWED_HOSTS.\n');
     return;
   }
+  // No service worker but NanoClaw's own: a script anywhere else (an upload
+  // under /api/files, say) never becomes one, whoever's page asks.
+  if (req.headers['service-worker'] !== undefined && (req.url ?? '').split('?')[0] !== '/sw.js') {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end('Not allowed.');
+    return;
+  }
+
   // An action from a page on another origin, even one on this same site
   // (another port, a published app): its requests carry the visitor's sign-in.
   if (!actionAllowed(req)) {
@@ -3240,6 +3248,32 @@ export function computeSwCacheVersion(publicDir: string): string {
   return 'nanoclaw-chat-' + hash.digest('hex').slice(0, 12);
 }
 
+/**
+ * The SHA-256 (base64) of each served file but sw.js, by path, for sw.js to
+ * check its cached copies against: one a script of this origin put in the
+ * cache is never served (public/webchat/sw.js verified()).
+ */
+export function computeSwAssetHashes(publicDir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(publicDir).sort();
+  } catch {
+    return out;
+  }
+  for (const name of entries) {
+    if (name === 'sw.js') continue;
+    try {
+      const fp = path.join(publicDir, name);
+      if (!fs.statSync(fp).isFile()) continue;
+      out[`/${name}`] = createHash('sha256').update(fs.readFileSync(fp)).digest('base64');
+    } catch {
+      /* skip unreadable entries */
+    }
+  }
+  return out;
+}
+
 // Text assets we compress before sending. Images (png/jpg/webp/ico) are already
 // compressed — running them through gzip/brotli wastes CPU for ~0% gain.
 const COMPRESSIBLE_EXT = new Set(['.html', '.js', '.css', '.json', '.svg', '.txt', '.md', '.webmanifest', '.map']);
@@ -3300,7 +3334,10 @@ function servePwa(req: IncomingMessage, res: ServerResponse, publicDir: string):
   // is computed per request (infrequent), so compress inline without caching.
   if (basename === 'sw.js') {
     const raw = Buffer.from(
-      fs.readFileSync(filePath, 'utf8').replace('__CACHE_VERSION__', computeSwCacheVersion(publicDir)),
+      fs
+        .readFileSync(filePath, 'utf8')
+        .replace('__CACHE_VERSION__', computeSwCacheVersion(publicDir))
+        .replace('/*__ASSET_HASHES__*/ {}', () => JSON.stringify(computeSwAssetHashes(publicDir))),
     );
     const headers: Record<string, string> = { 'Content-Type': contentType, 'Cache-Control': 'no-cache' };
     let body = raw;

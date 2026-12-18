@@ -56,6 +56,11 @@ temporary home, checked against GitHub, stored as two gateway connections, and
 the temporary home deleted on every outcome. The token is never shown, logged,
 or written anywhere else.
 
+**One seat for the whole install.** The connected seat is install-wide: every
+agent on the GitHub Copilot harness runs on the seat of the admin who
+connected it, and uses its premium requests. There are no per-member Copilot
+credentials.
+
 **Use it:** in an agent's settings set **Harness → GitHub Copilot**. To make it
 the default for new agents, select GitHub Copilot as the engine in the setup
 wizard once it is connected. From a terminal:
@@ -71,6 +76,17 @@ requests; each agent turn on a premium model uses them, and an agent works in
 several requests per task. `auto` is the economical default. Usage shows on
 GitHub under the seat's billing, not in webchat.
 
+**Restricting the account.** Two optional install settings in `.env`, read by
+the sign-in (webchat and terminal alike); unset accepts any Copilot account:
+
+| Setting | Example | Effect |
+|---|---|---|
+| `COPILOT_ALLOWED_PLANS` | `business,enterprise` | Comma list of Copilot plans (`copilot_plan` as GitHub reports it: `individual`, `business`, `enterprise`, …). Any other plan is refused. |
+| `COPILOT_LOGIN_SUFFIX` | `_acme` | The GitHub login must end with this, e.g. the suffix of your Enterprise Managed Users logins. |
+
+A refused account fails the sign-in with the reason before anything is stored.
+No restart is needed: each sign-in reads them.
+
 **Disconnect** deletes both stored secrets from the gateway, forgets their
 recorded ids and removes `data/copilot/account.json`. Agents set to GitHub
 Copilot stay set to it and fail with "reconnect Copilot in Settings" until the
@@ -78,7 +94,9 @@ next connect. It is refused while a sign-in is running. If it cannot confirm
 the secrets are gone — none were recorded for this install but secrets named
 *Copilot GitHub* / *Copilot API* exist, the gateway cannot be listed, or a
 delete fails — it reports an error instead of success: remove those secrets in
-OneCLI.
+OneCLI. Disconnect only removes NanoClaw's copy; the GitHub authorization stays
+until you revoke the Copilot CLI app at
+<https://github.com/settings/applications>.
 
 A cancel that lands while the sign-in is storing the credential is rolled back:
 webchat removes what was stored. From a terminal, run Disconnect afterwards.
@@ -94,6 +112,16 @@ webchat removes what was stored. From a terminal, run Disconnect afterwards.
 
 The GitHub token also carries repository scopes, which is why the gateway only
 attaches it to that one path on `api.github.com`.
+
+On the licensed Copilot API host the token is attached on every path. That
+host serves only Copilot, but the runtime (the SDK's bundled Copilot runtime,
+CLI 1.0.101) calls many paths on it: `/chat/completions`, `/responses`,
+`/v1/messages`, `/models`, `/models/session`, per-model `/models/<id>/policy`,
+`/embeddings…`, `/telemetry`, `/agents/…`. The gateway seam limits a
+connection to one exact path with no wildcards, so the per-model and `/agents/`
+paths cannot be listed, and a list of exact paths would break model
+enablement in ways only a live seat would show. Narrowing it needs a seam that
+takes path prefixes (OneCLI's own path patterns could express them).
 
 Egress: an agent on the GitHub Copilot harness may always reach its
 provider's hosts (`*.githubcopilot.com`) and `api.github.com`, whatever its
@@ -139,6 +167,10 @@ Needs a real seat (the live test):
 - **TLS inspection.** The gateway re-signs TLS with its own CA, which the agent
   container trusts. A future Copilot runtime that pins certificates would fail
   every request; nothing indicates it does today.
+- **One seat, many agents.** Every Copilot agent spends the connecting admin's
+  premium requests. The
+  account can be restricted with `COPILOT_ALLOWED_PLANS` and
+  `COPILOT_LOGIN_SUFFIX`.
 - **All of `api.github.com` is reachable.** The egress filter allows hosts,
   not paths, so the seat check's host is open in full, even on Model only. The
   token rides only `/copilot_internal/user`; other requests go without it but
