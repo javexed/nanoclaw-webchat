@@ -397,7 +397,9 @@ registerResource({
         // always needs its card, so it never takes this path.
         if (!pub && (await withinApproval(g, c))) {
           if (ctx.caller === 'agent')
-            return { done: await deployInBackground(ctx, name, await prepareRedeploy(g, name, str(args.file, 'file'))) };
+            return {
+              done: await deployInBackground(ctx, name, await prepareRedeploy(g, name, str(args.file, 'file'))),
+            };
           return { done: { ...view(await redeployWorkload(g, name, str(args.file, 'file'))), redeployed: true } };
         }
         const size = (mb: number, cpus: number): string => `${gbText(mb)} memory, ${cpus} CPU`;

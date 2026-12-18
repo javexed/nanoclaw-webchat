@@ -599,7 +599,11 @@ export async function redeployWorkload(agentGroupId: string, name: string, file:
  * 30 s) be refused at once while the minutes-long build runs in the
  * background (cli.ts deployInBackground).
  */
-export async function prepareRedeploy(agentGroupId: string, name: string, file: string): Promise<() => Promise<Workload>> {
+export async function prepareRedeploy(
+  agentGroupId: string,
+  name: string,
+  file: string,
+): Promise<() => Promise<Workload>> {
   if (deploying.has(`${agentGroupId}\0${name}`))
     throw new Error(`"${name}" is already deploying: wait for it to finish (\`ncl workloads status\`), then try again`);
   const step = await redeployChecks(agentGroupId, name, file);
