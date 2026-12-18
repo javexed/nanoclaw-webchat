@@ -493,28 +493,29 @@ var _hoisted_5$48 = {
 	key: 0,
 	class: "triage-note"
 };
-var _hoisted_6$42 = {
-	key: 1,
-	class: "approval-text"
-};
+var _hoisted_6$42 = ["innerHTML"];
 var _hoisted_7$33 = {
 	key: 2,
+	class: "approval-text"
+};
+var _hoisted_8$25 = {
+	key: 3,
 	class: "approval-details"
 };
-var _hoisted_8$25 = { class: "approval-payload" };
-var _hoisted_9$22 = {
-	key: 3,
+var _hoisted_9$22 = { class: "approval-payload" };
+var _hoisted_10$21 = {
+	key: 4,
 	class: "approval-decided",
 	role: "status"
 };
-var _hoisted_10$21 = ["disabled"];
-var _hoisted_11$16 = {
-	key: 5,
+var _hoisted_11$16 = ["disabled"];
+var _hoisted_12$13 = {
+	key: 6,
 	class: "approval-actions"
 };
-var _hoisted_12$13 = ["disabled", "onClick"];
-var _hoisted_13$13 = {
-	key: 6,
+var _hoisted_13$13 = ["disabled", "onClick"];
+var _hoisted_14$13 = {
+	key: 7,
 	class: "approval-error"
 };
 /**
@@ -593,6 +594,29 @@ var ApprovalCard_default = /* @__PURE__ */ defineComponent({
 		const payloadText = (p) => typeof p === "string" ? p : JSON.stringify(p, null, 2);
 		const cardText = () => approvalCardText(props.approval);
 		const rawPayload = () => approvalRawPayload(props.approval);
+		const DIFF_BLOCK = /<code class="language-diff">([\s\S]*?)<\/code>/g;
+		const diffLines = (code) => code.replace(/\n$/, "").split("\n").map((l) => `<span class="${l.startsWith("+") ? "diff-add" : l.startsWith("-") ? "diff-del" : "diff-ctx"}">${l || " "}</span>`).join("");
+		const cardHtml = () => {
+			const text = cardText();
+			if (!text) return null;
+			try {
+				const html = String(marked.parse(text)).replace(DIFF_BLOCK, (_m, code) => `<code class="language-diff">${diffLines(code)}</code>`);
+				return DOMPurify.sanitize(html, {
+					FORBID_TAGS: [
+						"form",
+						"input",
+						"button",
+						"select",
+						"textarea",
+						"option",
+						"style"
+					],
+					FORBID_ATTR: ["style"]
+				});
+			} catch {
+				return null;
+			}
+		};
 		const btnClass = (v) => v === "approve" ? "approve" : v === "reject" ? "reject" : "";
 		return (_ctx, _cache) => {
 			return openBlock(), createElementBlock("li", {
@@ -607,13 +631,17 @@ var ApprovalCard_default = /* @__PURE__ */ defineComponent({
 						title: chipTitle(c.authoritative)
 					}, toDisplayString(c.flag), 11, _hoisted_4$59);
 				}), 128)), triageNote() ? (openBlock(), createElementBlock("span", _hoisted_5$48, toDisplayString(triageNote()), 1)) : createCommentVNode("", true)])) : createCommentVNode("", true),
-				cardText() ? (openBlock(), createElementBlock("p", _hoisted_6$42, toDisplayString(cardText()), 1)) : createCommentVNode("", true),
-				rawPayload() ? (openBlock(), createElementBlock("details", _hoisted_7$33, [_cache[3] || (_cache[3] = createElementVNode("summary", null, "Details", -1)), createElementVNode("pre", _hoisted_8$25, toDisplayString(payloadText(rawPayload())), 1)])) : createCommentVNode("", true),
-				unref(approvalDecided)[__props.approval.questionId] ? (openBlock(), createElementBlock("div", _hoisted_9$22, [unref(approvalDecided)[__props.approval.questionId] === "approve" ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [_cache[4] || (_cache[4] = createElementVNode("span", {
+				cardHtml() ? (openBlock(), createElementBlock("div", {
+					key: 1,
+					class: "approval-text md",
+					innerHTML: cardHtml()
+				}, null, 8, _hoisted_6$42)) : cardText() ? (openBlock(), createElementBlock("p", _hoisted_7$33, toDisplayString(cardText()), 1)) : createCommentVNode("", true),
+				rawPayload() ? (openBlock(), createElementBlock("details", _hoisted_8$25, [_cache[3] || (_cache[3] = createElementVNode("summary", null, "Details", -1)), createElementVNode("pre", _hoisted_9$22, toDisplayString(payloadText(rawPayload())), 1)])) : createCommentVNode("", true),
+				unref(approvalDecided)[__props.approval.questionId] ? (openBlock(), createElementBlock("div", _hoisted_10$21, [unref(approvalDecided)[__props.approval.questionId] === "approve" ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [_cache[4] || (_cache[4] = createElementVNode("span", {
 					class: "btn-spinner",
 					"aria-hidden": "true"
 				}, null, -1)), _cache[5] || (_cache[5] = createTextVNode("Approved · working on it… ", -1))], 64)) : (openBlock(), createElementBlock(Fragment, { key: 1 }, [createTextVNode("Rejected")], 64))])) : askingReason.value ? (openBlock(), createElementBlock("form", {
-					key: 4,
+					key: 5,
 					class: "approval-actions approval-reason",
 					onSubmit: withModifiers(sendReason, ["prevent"])
 				}, [
@@ -634,16 +662,16 @@ var ApprovalCard_default = /* @__PURE__ */ defineComponent({
 						type: "submit",
 						class: "reject",
 						disabled: !reason.value.trim() || unref(approvalBusy).has(__props.approval.questionId) || void 0
-					}, "Reject", 8, _hoisted_10$21)
-				], 32)) : (openBlock(), createElementBlock("div", _hoisted_11$16, [(openBlock(true), createElementBlock(Fragment, null, renderList(options(), (o, i) => {
+					}, "Reject", 8, _hoisted_11$16)
+				], 32)) : (openBlock(), createElementBlock("div", _hoisted_12$13, [(openBlock(true), createElementBlock(Fragment, null, renderList(options(), (o, i) => {
 					return openBlock(), createElementBlock("button", {
 						key: i,
 						class: normalizeClass(btnClass(o.value)),
 						disabled: unref(approvalBusy).has(__props.approval.questionId) || void 0,
 						onClick: ($event) => pick(o.value)
-					}, toDisplayString(o.label || o.value), 11, _hoisted_12$13);
+					}, toDisplayString(o.label || o.value), 11, _hoisted_13$13);
 				}), 128))])),
-				unref(approvalErrors)[__props.approval.questionId] ? (openBlock(), createElementBlock("div", _hoisted_13$13, toDisplayString(unref(approvalErrors)[__props.approval.questionId]), 1)) : createCommentVNode("", true)
+				unref(approvalErrors)[__props.approval.questionId] ? (openBlock(), createElementBlock("div", _hoisted_14$13, toDisplayString(unref(approvalErrors)[__props.approval.questionId]), 1)) : createCommentVNode("", true)
 			], 8, _hoisted_1$84);
 		};
 	}
