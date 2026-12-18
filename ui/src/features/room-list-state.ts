@@ -11,6 +11,9 @@ export const showHidden = ref(sessionStorage.getItem('webchat:showHidden') === '
 /** Archived section reveal toggle, restored from the session. */
 export const showArchived = ref(sessionStorage.getItem('webchat:showArchived') === '1');
 
+/** Room ids in the order the sidebar lists them, for swiping between rooms (room-swipe.ts). */
+export const roomNavOrder = ref<string[]>([]);
+
 /**
  * The pinned room currently being dragged, or null.
  *
@@ -37,9 +40,7 @@ export const dropMarker = ref<Record<string, 'before' | 'after'>>({});
  * `width` is measured BEFORE the swap and pinned on the row: measuring after
  * would read the timer's own width.
  */
-export const threadUndo = ref<
-  Record<string, { label: string; width: string; commit: () => void }>
->({});
+export const threadUndo = ref<Record<string, { label: string; width: string; commit: () => void }>>({});
 
 /**
  * Live room-name filter, driven by the sidebar search box. Deliberately NOT

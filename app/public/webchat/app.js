@@ -65,6 +65,8 @@ var roomSortAz = ref(sessionStorage.getItem("webchat:roomSortAz") === "1");
 var showHidden = ref(sessionStorage.getItem("webchat:showHidden") === "1");
 /** Archived section reveal toggle, restored from the session. */
 var showArchived = ref(sessionStorage.getItem("webchat:showArchived") === "1");
+/** Room ids in the order the sidebar lists them, for swiping between rooms (room-swipe.ts). */
+var roomNavOrder = ref([]);
 /**
 * The pinned room currently being dragged, or null.
 *
@@ -8006,6 +8008,9 @@ var RoomList_default = /* @__PURE__ */ defineComponent({
 			...groups.value.unpinned,
 			...showArchived.value ? groups.value.archived : []
 		]);
+		watchEffect(() => {
+			roomNavOrder.value = rendered.value.map((r) => r.id);
+		});
 		/** Index within the pinned group — drives Move up / Move down availability. */
 		const pinIndex = (id) => groups.value.pinned.findIndex((r) => r.id === id);
 		/**
@@ -27679,6 +27684,65 @@ function openAddModel() {
 	});
 	app.mount(host);
 }
+/** The swipe a gesture makes, or null. Left (negative dx) is "next". */
+function swipeDirection(dx, dy, ms) {
+	if (ms > 600) return null;
+	if (Math.abs(dx) < 80) return null;
+	if (Math.abs(dx) < 2 * Math.abs(dy)) return null;
+	return dx < 0 ? "next" : "prev";
+}
+/** The room a swipe opens from `current`, or null at either end. */
+function neighbourRoom(order, current, dir) {
+	if (!current) return null;
+	const i = order.indexOf(current);
+	if (i < 0) return null;
+	const j = dir === "next" ? i + 1 : i - 1;
+	return j >= 0 && j < order.length ? order[j] : null;
+}
+// src/features/room-swipe-wire.ts
+/** Where a swipe must not start: fields, the composer, and anything that scrolls sideways. */
+function sidewaysTaken(target) {
+	for (let el = target; el && el.id !== "messages"; el = el.parentElement) {
+		const tag = el.tagName;
+		if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable) return true;
+		if (el.scrollWidth > el.clientWidth + 1) {
+			const ox = getComputedStyle(el).overflowX;
+			if (ox === "auto" || ox === "scroll") return true;
+		}
+	}
+	return false;
+}
+/** Swipe handling on the transcript. */
+function wireRoomSwipe() {
+	const messages = $("#messages");
+	if (!messages) return;
+	let start = null;
+	messages.addEventListener("touchstart", (e) => {
+		const t = e.touches[0];
+		start = e.touches.length === 1 && t.clientX > 24 && t.clientX < window.innerWidth - 24 && !sidewaysTaken(e.target) ? {
+			x: t.clientX,
+			y: t.clientY,
+			t: Date.now()
+		} : null;
+	}, { passive: true });
+	messages.addEventListener("touchend", (e) => {
+		const s = start;
+		start = null;
+		const t = e.changedTouches[0];
+		if (!s || !t) return;
+		if (!window.getSelection()?.isCollapsed) return;
+		const dir = swipeDirection(t.clientX - s.x, t.clientY - s.y, Date.now() - s.t);
+		if (!dir) return;
+		const id = neighbourRoom(roomNavOrder.value, state.currentRoom, dir);
+		if (!id) return;
+		const room = state.lastRoomsList.find((r) => r.id === id);
+		let thread = null;
+		try {
+			thread = localStorage.getItem("lastThread:" + id);
+		} catch {}
+		joinRoom(id, room?.name, void 0, thread && thread !== "main" ? thread : void 0);
+	}, { passive: true });
+}
 // src/features/JsonNode.vue?vue&type=script&setup=true&lang.ts
 var _hoisted_1$1 = ["open"];
 var _hoisted_2$1 = {
@@ -28337,6 +28401,7 @@ $("#user-creds-oauth-code")?.addEventListener("paste", () => {
 wireUserCredsOauth();
 wireScrollTracking();
 wireTranscriptPanel();
+wireRoomSwipe();
 wireResizer({
 	handle: $("#sidebar-resizer"),
 	target: $("#sidebar"),
