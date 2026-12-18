@@ -115,7 +115,7 @@ describe('sw.js page loads', () => {
     expect(await load(async () => net, { '/': shell }, RAW)('https://chat.example/')).toBe(net);
   });
 
-  it('leaves other origins, the API, sockets and published apps to the browser', () => {
+  it('leaves other origins, the API and sockets to the browser', () => {
     const handlers: Record<string, (e: unknown) => void> = {};
     vm.runInNewContext(SW, {
       self: {
@@ -130,8 +130,6 @@ describe('sw.js page loads', () => {
       'https://www.gstatic.com/generate_204',
       'https://chat.example/api/rooms',
       'https://chat.example/ws',
-      'https://chat.example/ws/apps/x/~t/s',
-      'https://chat.example/apps/x/~t/a.js',
     ]) {
       let answered = false;
       handlers.fetch!({ request: { url, mode: 'cors' }, respondWith: () => (answered = true) });
