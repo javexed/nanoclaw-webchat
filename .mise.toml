@@ -1,8 +1,8 @@
 # Toolchain pin for this repo — match the tree we COMPOSE, not the machine.
 #
 # WHY THIS EXISTS. This repo produces a composed nanoclaw tree, and that tree
-# runs on Node 22 (base .nvmrc), pnpm 10.34.5 (base packageManager + the
-# Dockerfile's PNPM_VERSION) and bun 1.3.12 (Dockerfile BUN_VERSION + the CI
+# runs on Node 22 (base .nvmrc), pnpm 10.34.9 (base packageManager + the
+# Dockerfile's PNPM_VERSION) and bun 1.4.4 (Dockerfile BUN_VERSION + the CI
 # setup-bun step). Without a pin here the repo inherited the machine defaults —
 # global mise carries bun/pnpm as "latest" — and resolved Node 26.5.0 with pnpm
 # 11.17.0. A major pnpm ahead and four Node majors ahead of what the output
@@ -15,7 +15,7 @@
 # 507 failures. The failure names neither Node nor the binding, so it costs an
 # afternoon before anyone suspects the toolchain.
 #
-# The base install (~/nanoclaw) is protected by its own .nvmrc, which is
+# The composed install is protected by its own .nvmrc, which is
 # upstream's file. This repo had nothing. Keep these three in step with the
 # base whenever the pin bump moves them.
 #
@@ -26,5 +26,5 @@
 # this pin governs local shells, not that.
 [tools]
 node = "22"
-pnpm = "10.34.5"
-bun = "1.3.12"
+pnpm = "10.34.9"
+bun = "1.4.4"
