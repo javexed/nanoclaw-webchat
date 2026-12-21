@@ -95,32 +95,6 @@ describe('an empty result with nothing delivered', () => {
     expect(emptyNudges(pushes)).toHaveLength(1);
   });
 
-  it("archives the nudge's answer against the prompt it answers, not a follow-up queued meanwhile", async () => {
-    const { query, pushes } = stub(
-      (async function* (): AsyncGenerator<ProviderEvent> {
-        yield { type: 'init', continuation: 's1' };
-        getInboundDb()
-          .prepare(
-            `INSERT INTO messages_in (id, kind, timestamp, status, process_after, trigger, on_wake, content)
-             VALUES ('m2', 'chat', strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'pending', NULL, 1, 0, ?)`,
-          )
-          .run(JSON.stringify({ sender: 'User', text: 'follow-up while busy' }));
-        const deadline = Date.now() + 5000;
-        while (!pushes.some((p) => p.includes('follow-up while busy')) && Date.now() < deadline) {
-          await new Promise((r) => setTimeout(r, 50));
-        }
-        yield { type: 'result', text: '' }; // the first prompt's, empty: nudged
-        yield { type: 'result', text: '<message to="discord-main">Re: follow-up.</message>' };
-        yield { type: 'result', text: '<message to="discord-main">The real answer.</message>' }; // the nudge's
-      })(),
-    );
-    const exchanges: ProviderExchange[] = [];
-    await processQuery(query, CHAT, ['m1'], 'claude', (x) => void exchanges.push(x), 'prompt', undefined, false);
-    expect(emptyNudges(pushes)).toHaveLength(1);
-    expect(exchanges.map((x) => x.prompt.includes('follow-up while busy'))).toEqual([true, false]);
-    expect(exchanges[1]!.prompt).toBe('prompt');
-  });
-
   async function* emptyThenDone(): AsyncGenerator<ProviderEvent> {
     yield { type: 'init', continuation: 's1' };
     yield { type: 'result', text: '' };

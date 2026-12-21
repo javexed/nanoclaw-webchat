@@ -1,10 +1,10 @@
 diff --git a/setup/verify.ts b/setup/verify.ts
-index 052258a5..a19c1f37 100644
+index 7ade61d9..7f53fe1e 100644
 --- a/setup/verify.ts
 +++ b/setup/verify.ts
-@@ -18,6 +18,34 @@ import { getPlatform, getServiceManager, hasSystemd, isRoot } from './platform.j
+@@ -17,6 +17,35 @@ import { getServiceManager, isRoot } from './platform.js';
  import { emitStatus } from './status.js';
- import { readSlackJob, slackJobStatus, type SlackJob } from '../src/community-portal/slack-job.js';
+ import { readSlackJob, slackJobFailure, slackJobStatus, type SlackJob } from '../src/community-portal/slack-job.js';
  
 +/**
 + * Credential env vars that mark a channel as configured.
@@ -16,28 +16,29 @@ index 052258a5..a19c1f37 100644
 + * plenty of developer shells export it for the `gh` CLI.
 + */
 +export const CHANNEL_ENV_KEYS = [
-+  'TELEGRAM_BOT_TOKEN',
-+  'SLACK_BOT_TOKEN',
-+  'SLACK_APP_TOKEN',
-+  'DISCORD_BOT_TOKEN',
-+  'GITHUB_TOKEN',
-+  'LINEAR_API_KEY',
-+  'GCHAT_CREDENTIALS',
-+  'TEAMS_APP_ID',
-+  'TEAMS_APP_PASSWORD',
-+  'WEBEX_BOT_TOKEN',
-+  'MATRIX_ACCESS_TOKEN',
-+  'RESEND_API_KEY',
-+  'WHATSAPP_ACCESS_TOKEN',
-+  'IMESSAGE_ENABLED',
-+  'PHOTON_PROJECT_ID',
-+  'PHOTON_PROJECT_SECRET',
++    'TELEGRAM_BOT_TOKEN',
++    'SLACK_BOT_TOKEN',
++    'SLACK_APP_TOKEN',
++    'SLACK_SIGNING_SECRET',
++    'DISCORD_BOT_TOKEN',
++    'GITHUB_TOKEN',
++    'LINEAR_API_KEY',
++    'GCHAT_CREDENTIALS',
++    'TEAMS_APP_ID',
++    'TEAMS_APP_PASSWORD',
++    'WEBEX_BOT_TOKEN',
++    'MATRIX_ACCESS_TOKEN',
++    'RESEND_API_KEY',
++    'WHATSAPP_ACCESS_TOKEN',
++    'IMESSAGE_ENABLED',
++    'PHOTON_PROJECT_ID',
++    'PHOTON_PROJECT_SECRET',
 +] as const;
 +
  export async function run(_args: string[]): Promise<void> {
    const projectRoot = process.cwd();
-   const platform = getPlatform();
-@@ -137,24 +165,7 @@ export async function run(_args: string[]): Promise<void> {
+   const homeDir = os.homedir();
+@@ -135,25 +164,7 @@ export async function run(_args: string[]): Promise<void> {
    }
  
    // 4. Check channel auth (detect configured channels by credentials)
@@ -45,6 +46,7 @@ index 052258a5..a19c1f37 100644
 -    'TELEGRAM_BOT_TOKEN',
 -    'SLACK_BOT_TOKEN',
 -    'SLACK_APP_TOKEN',
+-    'SLACK_SIGNING_SECRET',
 -    'DISCORD_BOT_TOKEN',
 -    'GITHUB_TOKEN',
 -    'LINEAR_API_KEY',
