@@ -309,7 +309,9 @@ export function startCopilotLogin(root = process.cwd(), starter: CopilotLoginSta
     }
     if (code === 0 && connected) {
       finish('complete');
-      void restartCopilotGroups('GitHub Copilot connected');
+      restartCopilotGroups('GitHub Copilot connected').catch((err) =>
+        log.warn('Copilot: restart after sign-in failed', { err: String(err) }),
+      );
       return;
     }
     finish(why?.code === 'expired' ? 'expired' : 'failed', why?.message ?? `The sign-in exited with code ${code}.`);
@@ -459,6 +461,9 @@ let disconnectDeps: DisconnectDeps | undefined;
 export function __setCopilotDisconnectDeps(deps: DisconnectDeps | null): void {
   disconnectDeps = deps ?? undefined;
 }
+
+/** Shown after a disconnect: the gateway copy is gone, GitHub's grant is not. */
+export const COPILOT_REVOKE_HINT = 'Also revoke the Copilot CLI app at github.com/settings/applications.';
 
 /** A disconnect that could not confirm the gateway secrets are gone. Its message is shown as is. */
 export class CopilotDisconnectError extends Error {

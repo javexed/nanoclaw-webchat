@@ -72,6 +72,8 @@
  "on:window:scroll",
  "on:scroll-bottom:click",
  "on:messages:load",
+ "on:messages:touchstart",
+ "on:messages:touchend",
  "localStorage.get:webchat-sidebar-width",
  "on:sidebar-resizer:keydown",
  "on:sidebar-resizer:pointerdown",

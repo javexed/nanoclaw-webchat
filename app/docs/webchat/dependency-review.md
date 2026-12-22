@@ -20,7 +20,7 @@ clean Debian 13 install failed on them. The rest waits for the full review.
 |-------|-----|---------------------------------------------|
 | Node (preferred) | **22** | `.nvmrc`; `container/Dockerfile` (`FROM node:22-slim`); `deploy/webchat-deploy.sh` (`NODE_MIN`, and NodeSource's `node_22.x` repo for `--install-deps`); ProxmoxVED `install/nanoclaw-install.sh` (`NODE_VERSION=22`) |
 | Node (minimum) | **>= 22** | `package.json` → `engines.node` (upstream's); `better-sqlite3` 13 needs it, and its prebuilt segfaults on 20. No Debian or Ubuntu apt ships 22, so `--install-deps` adds NodeSource |
-| pnpm | **10.34.5** | `package.json` → `packageManager` (respect `minimumReleaseAge` in `pnpm-workspace.yaml`) |
+| pnpm | **10.34.9** | `package.json` → `packageManager` (respect `minimumReleaseAge` in `pnpm-workspace.yaml`) |
 | Docker | **distro** (`docker.io` + Compose: `docker-compose-v2` on Ubuntu, `docker-compose` on Debian) | `deploy/webchat-deploy.sh --install-deps` (apt); Proxmox framework `setup_docker`. The OneCLI gateway installer needs Compose |
 | Agent base image | **node:22-slim** + pinned global CLIs | `container/Dockerfile` |
 | Ollama model manifest | **Qwen3 0.6b–8b** (curated footprints + CPU tok/s) | `src/channels/webchat/model-recommend.ts` → `MODEL_MANIFEST` |

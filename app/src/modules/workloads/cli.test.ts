@@ -41,18 +41,33 @@ vi.mock('./control.js', async (orig) => ({
   withinApproval: async () => seen.within,
   redeployWorkload: async (_g: string, name: string) => {
     seen.redeployed++;
-    return {
-      name,
-      state: 'running',
-      addresses: { web: '198.18.0.10' },
-      memoryMb: 512,
-      cpus: 0.5,
-      approvedMemoryMb: 512,
-      approvedCpus: 0.5,
-      expiresAt: null,
-      lastError: null,
-    };
+    return redeployed(name);
   },
+  // An agent's redeploy: checked now, built in the background (cli.ts deployInBackground).
+  prepareRedeploy: async (_g: string, name: string) => async () => {
+    seen.redeployed++;
+    return redeployed(name);
+  },
+}));
+const redeployed = vi.hoisted(() => (name: string) => ({
+  name,
+  state: 'running',
+  addresses: { web: '198.18.0.10' },
+  memoryMb: 512,
+  cpus: 0.5,
+  approvedMemoryMb: 512,
+  approvedCpus: 0.5,
+  expiresAt: null,
+  lastError: null,
+}));
+const told = vi.hoisted(() => [] as string[]);
+vi.mock('../../db/sessions.js', async (orig) => ({
+  ...(await orig<typeof import('../../db/sessions.js')>()),
+  getSession: async (id: string) => ({ id, agent_group_id: 'ag-1' }),
+}));
+vi.mock('../approvals/index.js', async (orig) => ({
+  ...(await orig<typeof import('../approvals/index.js')>()),
+  notifyAgent: async (_s: unknown, text: string) => void told.push(text),
 }));
 
 const { lookup, GROUP_SCOPE_RESOURCES } = await import('../../cli/registry.js');
@@ -99,10 +114,11 @@ describe('ncl workloads', () => {
     seen.redeployed = 0;
     try {
       const r = await up.precheck!(up.parseArgs({ name: 'notes', file: 'compose.yml', reason: 'code change' }), agent);
+      // An agent's answer comes at once; the build runs in the background and
+      // its result arrives as a message (fix/on-26 ed811f7d).
+      expect(r).toEqual({ done: expect.stringMatching(/in the background/) });
+      await vi.waitFor(() => expect(told.at(-1)).toMatch(/^notes deployed:/));
       expect(seen.redeployed).toBe(1);
-      expect(r).toEqual({
-        done: expect.objectContaining({ name: 'notes', state: 'running', redeployed: true, error: null }),
-      });
       expect(r).not.toHaveProperty('pin');
       // --publish always needs its card, whatever the stack.
       await up.precheck!(

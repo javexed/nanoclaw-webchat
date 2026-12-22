@@ -15,7 +15,7 @@
 # Regenerate a patch after editing a composed tree:
 #   scripts/regen-patches.sh <composed-tree> <file> ...
 
-## UPSTREAMABLE — candidate upstream PRs (55)
+## UPSTREAMABLE — candidate upstream PRs (54)
 
 .claude/skills/add-onecli/scripts/setup.ts
     keep OneCLI's management API and Postgres off the docker bridge on Linux.
@@ -164,8 +164,6 @@ src/db/sessions.ts
     note against reintroducing a delete-before-replay claim
 src/group-init.ts
     rtk bash-output compression hook; upstream memory-reconcile coexistence; settings.json read and replaced by descriptor (a planted symlink or FIFO is refused)
-src/group-skills.test.ts
-    template fixture file written with a fixed mode, so the mode assertion holds under any umask
 src/host-sweep.test.ts
     tests for the sweep fixes
 src/host-sweep-grace.test.ts

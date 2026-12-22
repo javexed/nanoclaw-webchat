@@ -5,6 +5,8 @@
  * module refs keyed by questionId, because one approval can be on screen twice. A
  * request with no options, or an empty array, falls back to Approve/Reject.
  */
+import { marked } from '/marked.min.js';
+import DOMPurify from '/dompurify.min.js';
 import { approvalCardText, approvalRawPayload } from './approval-card-text.js';
 import { ref } from 'vue';
 
@@ -82,6 +84,29 @@ const options = () =>
 const payloadText = (p: any) => (typeof p === 'string' ? p : JSON.stringify(p, null, 2));
 const cardText = () => approvalCardText(props.approval);
 const rawPayload = () => approvalRawPayload(props.approval);
+// The text is Markdown (code spans, ```diff blocks, bullets): rendered with the
+// transcript's sanitizer config. Diff lines get a +/- class so additions and
+// removals read at a glance. Null on any failure: the template falls back to text.
+const DIFF_BLOCK = /<code class="language-diff">([\s\S]*?)<\/code>/g;
+const diffLines = (code: string): string =>
+  code
+    .replace(/\n$/, '')
+    .split('\n')
+    .map((l) => `<span class="${l.startsWith('+') ? 'diff-add' : l.startsWith('-') ? 'diff-del' : 'diff-ctx'}">${l || ' '}</span>`)
+    .join('');
+const cardHtml = (): string | null => {
+  const text = cardText();
+  if (!text) return null;
+  try {
+    const html = String(marked.parse(text)).replace(DIFF_BLOCK, (_m, code) => `<code class="language-diff">${diffLines(code)}</code>`);
+    return DOMPurify.sanitize(html, {
+      FORBID_TAGS: ['form', 'input', 'button', 'select', 'textarea', 'option', 'style'],
+      FORBID_ATTR: ['style'],
+    });
+  } catch {
+    return null;
+  }
+};
 const btnClass = (v: string) => (v === 'approve' ? 'approve' : v === 'reject' ? 'reject' : '');
 </script>
 
@@ -98,7 +123,8 @@ const btnClass = (v: string) => (v === 'approve' ? 'approve' : v === 'reject' ? 
       >{{ c.flag }}</span>
       <span v-if="triageNote()" class="triage-note">{{ triageNote() }}</span>
     </div>
-    <p v-if="cardText()" class="approval-text">{{ cardText() }}</p>
+    <div v-if="cardHtml()" class="approval-text md" v-html="cardHtml()"></div>
+    <p v-else-if="cardText()" class="approval-text">{{ cardText() }}</p>
     <details v-if="rawPayload()" class="approval-details">
       <summary>Details</summary>
       <pre class="approval-payload">{{ payloadText(rawPayload()) }}</pre>

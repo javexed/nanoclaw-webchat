@@ -12,6 +12,7 @@ import {
   copilotLoginBusy,
   copilotStatus,
   CopilotDisconnectError,
+  COPILOT_REVOKE_HINT,
   disconnectCopilot,
   getCopilotLoginProgress,
   startCopilotLogin,
@@ -154,7 +155,7 @@ export async function rCopilotLoginPost(ctx: RouteCtx, m: RegExpMatchArray): Pro
       log.warn('Copilot disconnect failed', { err: String(err) });
       return json(res, 502, { error: 'Could not remove the Copilot credential — check the gateway is running.' });
     }
-    return json(res, 200, { ...progress(), ...copilotStatus() });
+    return json(res, 200, { ...progress(), ...copilotStatus(), hint: COPILOT_REVOKE_HINT });
   }
   const name = (await getUser(userId))?.display_name || userId.replace(/^[^:]*:/, '');
   const r = startCopilotLogin(process.cwd(), { id: userId, name });

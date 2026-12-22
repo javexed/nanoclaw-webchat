@@ -39,6 +39,7 @@ import { storeAgentDelivery } from './agent-delivery.js';
 import { deleteWebchatThread, ensureThread, getWebchatMessages, storeWebchatMessage } from './db.js';
 import {
   JITTER_MAX_MS,
+  autoScheduleLimitRetry,
   JITTER_MIN_MS,
   cancelLimitRetry,
   limitResetsAtOf,
@@ -153,6 +154,43 @@ describe('scheduleLimitRetry', () => {
     await storeWebchatMessage('room-1', 'Alice', 'user', 'late', 'main', 'webchat:alice');
     expect(await scheduleLimitRetry('room-1', id, 'webchat:alice', RESET + 1)).toMatchObject({ status: 409 });
     expect(await scheduleLimitRetry('room-2', id, 'webchat:alice', BEFORE)).toMatchObject({ status: 404 });
+  });
+});
+
+describe('autoScheduleLimitRetry', () => {
+  it("schedules the thread's last person's message, without anyone asking", async () => {
+    await storeWebchatMessage('room-1', 'Alice', 'user', 'from alice', 'main', 'webchat:alice');
+    await storeWebchatMessage('room-1', 'Bob', 'user', 'from bob', 'main', 'webchat:bob');
+    await storeWebchatMessage('room-1', 'Alice', 'user', 'other thread', 't1', 'webchat:alice');
+    const id = await notice();
+    const r = await autoScheduleLimitRetry('room-1', id, BEFORE);
+    expect(r).toMatchObject({ ok: true, retry: { content: 'from bob', user_id: 'webchat:bob', notice_id: id } });
+    expect(sent.at(-1)?.msg).toMatchObject({ type: 'limit_retry', notice_id: id, by: 'Bob' });
+  });
+
+  it('skips agent messages when finding who to retry for', async () => {
+    await storeWebchatMessage('room-1', 'Alice', 'user', 'hi', 'main', 'webchat:alice');
+    await storeWebchatMessage('room-1', 'Agent', 'agent', 'working on it');
+    const id = await notice();
+    expect(await autoScheduleLimitRetry('room-1', id, BEFORE)).toMatchObject({ ok: true, retry: { content: 'hi' } });
+  });
+
+  it('does nothing with no person in the thread, or on a plain message', async () => {
+    const id = await notice();
+    expect(await autoScheduleLimitRetry('room-1', id, BEFORE)).toBeNull();
+    const plain = await storeWebchatMessage('room-1', 'Alice', 'user', 'hi', 'main', 'webchat:alice');
+    expect(await autoScheduleLimitRetry('room-1', plain.id, BEFORE)).toBeNull();
+  });
+
+  it('leaves a pending retry alone, and can be cancelled then offered again', async () => {
+    await storeWebchatMessage('room-1', 'Alice', 'user', 'hi', 'main', 'webchat:alice');
+    const first = await notice();
+    const second = await notice();
+    const a = await autoScheduleLimitRetry('room-1', first, BEFORE);
+    expect(await autoScheduleLimitRetry('room-1', second, BEFORE)).toMatchObject({ ok: false, status: 409 });
+    expect(await cancelLimitRetry('room-1', 'main', 'webchat:alice')).toEqual({ ok: true });
+    const again = await scheduleLimitRetry('room-1', first, 'webchat:alice', BEFORE);
+    expect(again.ok && a?.ok && again.retry.content === a.retry.content).toBe(true);
   });
 });
 

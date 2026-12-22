@@ -65,6 +65,8 @@ var roomSortAz = ref(sessionStorage.getItem("webchat:roomSortAz") === "1");
 var showHidden = ref(sessionStorage.getItem("webchat:showHidden") === "1");
 /** Archived section reveal toggle, restored from the session. */
 var showArchived = ref(sessionStorage.getItem("webchat:showArchived") === "1");
+/** Room ids in the order the sidebar lists them, for swiping between rooms (room-swipe.ts). */
+var roomNavOrder = ref([]);
 /**
 * The pinned room currently being dragged, or null.
 *
@@ -491,28 +493,29 @@ var _hoisted_5$48 = {
 	key: 0,
 	class: "triage-note"
 };
-var _hoisted_6$42 = {
-	key: 1,
-	class: "approval-text"
-};
+var _hoisted_6$42 = ["innerHTML"];
 var _hoisted_7$33 = {
 	key: 2,
+	class: "approval-text"
+};
+var _hoisted_8$25 = {
+	key: 3,
 	class: "approval-details"
 };
-var _hoisted_8$25 = { class: "approval-payload" };
-var _hoisted_9$22 = {
-	key: 3,
+var _hoisted_9$22 = { class: "approval-payload" };
+var _hoisted_10$21 = {
+	key: 4,
 	class: "approval-decided",
 	role: "status"
 };
-var _hoisted_10$21 = ["disabled"];
-var _hoisted_11$16 = {
-	key: 5,
+var _hoisted_11$16 = ["disabled"];
+var _hoisted_12$13 = {
+	key: 6,
 	class: "approval-actions"
 };
-var _hoisted_12$13 = ["disabled", "onClick"];
-var _hoisted_13$13 = {
-	key: 6,
+var _hoisted_13$13 = ["disabled", "onClick"];
+var _hoisted_14$13 = {
+	key: 7,
 	class: "approval-error"
 };
 /**
@@ -591,6 +594,29 @@ var ApprovalCard_default = /* @__PURE__ */ defineComponent({
 		const payloadText = (p) => typeof p === "string" ? p : JSON.stringify(p, null, 2);
 		const cardText = () => approvalCardText(props.approval);
 		const rawPayload = () => approvalRawPayload(props.approval);
+		const DIFF_BLOCK = /<code class="language-diff">([\s\S]*?)<\/code>/g;
+		const diffLines = (code) => code.replace(/\n$/, "").split("\n").map((l) => `<span class="${l.startsWith("+") ? "diff-add" : l.startsWith("-") ? "diff-del" : "diff-ctx"}">${l || " "}</span>`).join("");
+		const cardHtml = () => {
+			const text = cardText();
+			if (!text) return null;
+			try {
+				const html = String(marked.parse(text)).replace(DIFF_BLOCK, (_m, code) => `<code class="language-diff">${diffLines(code)}</code>`);
+				return DOMPurify.sanitize(html, {
+					FORBID_TAGS: [
+						"form",
+						"input",
+						"button",
+						"select",
+						"textarea",
+						"option",
+						"style"
+					],
+					FORBID_ATTR: ["style"]
+				});
+			} catch {
+				return null;
+			}
+		};
 		const btnClass = (v) => v === "approve" ? "approve" : v === "reject" ? "reject" : "";
 		return (_ctx, _cache) => {
 			return openBlock(), createElementBlock("li", {
@@ -605,13 +631,17 @@ var ApprovalCard_default = /* @__PURE__ */ defineComponent({
 						title: chipTitle(c.authoritative)
 					}, toDisplayString(c.flag), 11, _hoisted_4$59);
 				}), 128)), triageNote() ? (openBlock(), createElementBlock("span", _hoisted_5$48, toDisplayString(triageNote()), 1)) : createCommentVNode("", true)])) : createCommentVNode("", true),
-				cardText() ? (openBlock(), createElementBlock("p", _hoisted_6$42, toDisplayString(cardText()), 1)) : createCommentVNode("", true),
-				rawPayload() ? (openBlock(), createElementBlock("details", _hoisted_7$33, [_cache[3] || (_cache[3] = createElementVNode("summary", null, "Details", -1)), createElementVNode("pre", _hoisted_8$25, toDisplayString(payloadText(rawPayload())), 1)])) : createCommentVNode("", true),
-				unref(approvalDecided)[__props.approval.questionId] ? (openBlock(), createElementBlock("div", _hoisted_9$22, [unref(approvalDecided)[__props.approval.questionId] === "approve" ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [_cache[4] || (_cache[4] = createElementVNode("span", {
+				cardHtml() ? (openBlock(), createElementBlock("div", {
+					key: 1,
+					class: "approval-text md",
+					innerHTML: cardHtml()
+				}, null, 8, _hoisted_6$42)) : cardText() ? (openBlock(), createElementBlock("p", _hoisted_7$33, toDisplayString(cardText()), 1)) : createCommentVNode("", true),
+				rawPayload() ? (openBlock(), createElementBlock("details", _hoisted_8$25, [_cache[3] || (_cache[3] = createElementVNode("summary", null, "Details", -1)), createElementVNode("pre", _hoisted_9$22, toDisplayString(payloadText(rawPayload())), 1)])) : createCommentVNode("", true),
+				unref(approvalDecided)[__props.approval.questionId] ? (openBlock(), createElementBlock("div", _hoisted_10$21, [unref(approvalDecided)[__props.approval.questionId] === "approve" ? (openBlock(), createElementBlock(Fragment, { key: 0 }, [_cache[4] || (_cache[4] = createElementVNode("span", {
 					class: "btn-spinner",
 					"aria-hidden": "true"
 				}, null, -1)), _cache[5] || (_cache[5] = createTextVNode("Approved · working on it… ", -1))], 64)) : (openBlock(), createElementBlock(Fragment, { key: 1 }, [createTextVNode("Rejected")], 64))])) : askingReason.value ? (openBlock(), createElementBlock("form", {
-					key: 4,
+					key: 5,
 					class: "approval-actions approval-reason",
 					onSubmit: withModifiers(sendReason, ["prevent"])
 				}, [
@@ -632,16 +662,16 @@ var ApprovalCard_default = /* @__PURE__ */ defineComponent({
 						type: "submit",
 						class: "reject",
 						disabled: !reason.value.trim() || unref(approvalBusy).has(__props.approval.questionId) || void 0
-					}, "Reject", 8, _hoisted_10$21)
-				], 32)) : (openBlock(), createElementBlock("div", _hoisted_11$16, [(openBlock(true), createElementBlock(Fragment, null, renderList(options(), (o, i) => {
+					}, "Reject", 8, _hoisted_11$16)
+				], 32)) : (openBlock(), createElementBlock("div", _hoisted_12$13, [(openBlock(true), createElementBlock(Fragment, null, renderList(options(), (o, i) => {
 					return openBlock(), createElementBlock("button", {
 						key: i,
 						class: normalizeClass(btnClass(o.value)),
 						disabled: unref(approvalBusy).has(__props.approval.questionId) || void 0,
 						onClick: ($event) => pick(o.value)
-					}, toDisplayString(o.label || o.value), 11, _hoisted_12$13);
+					}, toDisplayString(o.label || o.value), 11, _hoisted_13$13);
 				}), 128))])),
-				unref(approvalErrors)[__props.approval.questionId] ? (openBlock(), createElementBlock("div", _hoisted_13$13, toDisplayString(unref(approvalErrors)[__props.approval.questionId]), 1)) : createCommentVNode("", true)
+				unref(approvalErrors)[__props.approval.questionId] ? (openBlock(), createElementBlock("div", _hoisted_14$13, toDisplayString(unref(approvalErrors)[__props.approval.questionId]), 1)) : createCommentVNode("", true)
 			], 8, _hoisted_1$84);
 		};
 	}
@@ -3396,10 +3426,10 @@ var LimitRetry_default = /* @__PURE__ */ defineComponent({
 	props: { row: {} },
 	setup(__props) {
 		/**
-		* On a rate-limit notice that says when the limit resets: "Retry at <time>"
-		* schedules the server to re-send your last message in this thread then. While
-		* one is pending it shows instead, with Cancel for who scheduled it or a room
-		* admin. Pure logic in limit-retry.ts.
+		* On a rate-limit notice that says when the limit resets: the server schedules
+		* a re-send of the thread's last message then, shown as "Retrying at <time>"
+		* with Cancel for its sender or a room admin. Once cancelled, "Retry at <time>"
+		* schedules it again. Pure logic in limit-retry.ts.
 		*/
 		const props = __props;
 		const busy = ref(false);
@@ -7356,6 +7386,46 @@ var ThreadSwitcher_default = /* @__PURE__ */ defineComponent({
 		};
 	}
 });
+// src/features/outbox.ts
+/** The status a queued message shows until it goes out. */
+var QUEUED_STATUS = "Waiting to send";
+var queue = [];
+function queueSend(q) {
+	queue.push(q);
+}
+/** Remove and return the room thread's queued messages, oldest first. */
+function takeQueuedFor(roomId, threadId) {
+	const out = [];
+	for (let i = 0; i < queue.length;) {
+		const q = queue[i];
+		if (q.roomId === roomId && q.threadId === threadId) {
+			out.push(q);
+			queue.splice(i, 1);
+		} else i++;
+	}
+	return out;
+}
+/**
+* Send what is queued for the open room and thread. Call it right after a
+* join goes out on an open socket. Each message's bubble moves from
+* "Waiting to send" to the sent tick; its echo then upgrades it as usual.
+*/
+function flushOutbox() {
+	const ws = state.ws;
+	if (!ws || ws.readyState !== WebSocket.OPEN || !state.currentRoom) return 0;
+	const due = takeQueuedFor(state.currentRoom, state.currentThread || "main");
+	for (const q of due) {
+		ws.send(JSON.stringify({
+			type: "message",
+			content: q.text,
+			client_id: q.clientId,
+			thread_id: q.threadId
+		}));
+		const row = state.pendingMessages.get(q.clientId);
+		if (row) row.status = "✓";
+	}
+	return due.length;
+}
 // src/features/threads.ts
 var deps$13 = {};
 /** Wire the composition-root helpers this module calls. Call once at startup. */
@@ -7415,6 +7485,7 @@ function openThread(threadId) {
 		room_id: state.currentRoom,
 		thread_id: threadId
 	}));
+	flushOutbox();
 	updateThreadSyncControls();
 }
 function updateThreadSyncControls() {
@@ -7965,6 +8036,9 @@ var RoomList_default = /* @__PURE__ */ defineComponent({
 			...groups.value.unpinned,
 			...showArchived.value ? groups.value.archived : []
 		]);
+		watchEffect(() => {
+			roomNavOrder.value = rendered.value.map((r) => r.id);
+		});
 		/** Index within the pinned group — drives Move up / Move down availability. */
 		const pinIndex = (id) => groups.value.pinned.findIndex((r) => r.id === id);
 		/**
@@ -8402,6 +8476,7 @@ function joinRoom(roomId, roomName, jumpMessageId, initialThread) {
 		room_id: roomId,
 		thread_id: state.currentThread
 	}));
+	flushOutbox();
 	loadThreadList(roomId);
 	localStorage.setItem("lastRoom", roomId);
 	$("#room-name").textContent = `#${roomId}`;
@@ -9428,22 +9503,25 @@ function sendCurrentMessage() {
 		setTimeout(() => broadcastSessionCommand(bulk), 0);
 		return;
 	}
-	if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-		showToast("Not connected — try again in a moment.", { kind: "error" });
-		return;
-	}
 	const clientId = `local-${++clientMsgSeq}-${Date.now()}`;
-	state.ws.send(JSON.stringify({
+	const online = !!state.ws && state.ws.readyState === WebSocket.OPEN;
+	if (online) state.ws.send(JSON.stringify({
 		type: "message",
 		content: text,
 		client_id: clientId,
 		thread_id: state.currentThread
 	}));
+	else queueSend({
+		clientId,
+		roomId: state.currentRoom,
+		threadId: state.currentThread || "main",
+		text
+	});
 	const row = appendMessage({
 		sender: state.myIdentity,
 		sender_type: "user",
 		content: text
-	}, "✓");
+	}, online ? "✓" : QUEUED_STATUS);
 	if (row) {
 		row.roomId = state.currentRoom;
 		row.threadId = state.currentThread;
@@ -24060,6 +24138,7 @@ function connect() {
 						room_id: state.currentRoom,
 						thread_id: state.currentThread || "main"
 					}));
+					flushOutbox();
 					if (state.lastSeenMessageId) apiJson(`/api/rooms/${state.currentRoom}/messages?after_id=${state.lastSeenMessageId}`).then((missed) => {
 						if (missed.length > 0) {
 							const wasNearBottom = isNearBottom();
@@ -27633,6 +27712,65 @@ function openAddModel() {
 	});
 	app.mount(host);
 }
+/** The swipe a gesture makes, or null. Left (negative dx) is "next". */
+function swipeDirection(dx, dy, ms) {
+	if (ms > 600) return null;
+	if (Math.abs(dx) < 80) return null;
+	if (Math.abs(dx) < 2 * Math.abs(dy)) return null;
+	return dx < 0 ? "next" : "prev";
+}
+/** The room a swipe opens from `current`, or null at either end. */
+function neighbourRoom(order, current, dir) {
+	if (!current) return null;
+	const i = order.indexOf(current);
+	if (i < 0) return null;
+	const j = dir === "next" ? i + 1 : i - 1;
+	return j >= 0 && j < order.length ? order[j] : null;
+}
+// src/features/room-swipe-wire.ts
+/** Where a swipe must not start: fields, the composer, and anything that scrolls sideways. */
+function sidewaysTaken(target) {
+	for (let el = target; el && el.id !== "messages"; el = el.parentElement) {
+		const tag = el.tagName;
+		if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable) return true;
+		if (el.scrollWidth > el.clientWidth + 1) {
+			const ox = getComputedStyle(el).overflowX;
+			if (ox === "auto" || ox === "scroll") return true;
+		}
+	}
+	return false;
+}
+/** Swipe handling on the transcript. */
+function wireRoomSwipe() {
+	const messages = $("#messages");
+	if (!messages) return;
+	let start = null;
+	messages.addEventListener("touchstart", (e) => {
+		const t = e.touches[0];
+		start = e.touches.length === 1 && t.clientX > 24 && t.clientX < window.innerWidth - 24 && !sidewaysTaken(e.target) ? {
+			x: t.clientX,
+			y: t.clientY,
+			t: Date.now()
+		} : null;
+	}, { passive: true });
+	messages.addEventListener("touchend", (e) => {
+		const s = start;
+		start = null;
+		const t = e.changedTouches[0];
+		if (!s || !t) return;
+		if (!window.getSelection()?.isCollapsed) return;
+		const dir = swipeDirection(t.clientX - s.x, t.clientY - s.y, Date.now() - s.t);
+		if (!dir) return;
+		const id = neighbourRoom(roomNavOrder.value, state.currentRoom, dir);
+		if (!id) return;
+		const room = state.lastRoomsList.find((r) => r.id === id);
+		let thread = null;
+		try {
+			thread = localStorage.getItem("lastThread:" + id);
+		} catch {}
+		joinRoom(id, room?.name, void 0, thread && thread !== "main" ? thread : void 0);
+	}, { passive: true });
+}
 // src/features/JsonNode.vue?vue&type=script&setup=true&lang.ts
 var _hoisted_1$1 = ["open"];
 var _hoisted_2$1 = {
@@ -28291,6 +28429,7 @@ $("#user-creds-oauth-code")?.addEventListener("paste", () => {
 wireUserCredsOauth();
 wireScrollTracking();
 wireTranscriptPanel();
+wireRoomSwipe();
 wireResizer({
 	handle: $("#sidebar-resizer"),
 	target: $("#sidebar"),

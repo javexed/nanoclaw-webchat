@@ -22,7 +22,13 @@ const groups = [
 ];
 
 vi.mock('./providers.js', () => ({ copilotAvailable: () => available }));
-vi.mock('../../../db/agent-groups.js', () => ({ getAllAgentGroups: async () => groups.map((g) => ({ id: g.id })) }));
+let groupsFail = false;
+vi.mock('../../../db/agent-groups.js', () => ({
+  getAllAgentGroups: async () => {
+    if (groupsFail) throw new Error('db closed');
+    return groups.map((g) => ({ id: g.id }));
+  },
+}));
 vi.mock('../../../db/container-configs.js', () => ({
   getContainerConfig: async (id: string) => ({ provider: groups.find((g) => g.id === id)?.provider ?? null }),
 }));
@@ -74,6 +80,7 @@ setTimeout(() => {
 
 beforeEach(() => {
   available = true;
+  groupsFail = false;
   restarted.length = 0;
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-connect-'));
   fake = path.join(root, 'fake.cjs');
@@ -213,6 +220,22 @@ describe('startCopilotLogin', () => {
     cancelCopilotLogin();
     await vi.waitFor(() => expect(deleteSecret).toHaveBeenCalledWith('s1'), { timeout: 5000 });
     expect(getCopilotLoginProgress().error).toBe('Cancelled.');
+  });
+
+  it('a failed restart after sign-in is logged, not an unhandled rejection', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      groupsFail = true;
+      useFake('ok');
+      startCopilotLogin(root);
+      await settled();
+      expect(getCopilotLoginProgress().outcome).toBe('complete');
+      await new Promise((r) => setTimeout(r, 50));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
   });
 });
 

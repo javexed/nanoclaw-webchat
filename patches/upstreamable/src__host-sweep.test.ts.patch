@@ -1,5 +1,5 @@
 diff --git a/src/host-sweep.test.ts b/src/host-sweep.test.ts
-index bacbbb9a..8275ce8f 100644
+index e151c2f9..9bb9e80a 100644
 --- a/src/host-sweep.test.ts
 +++ b/src/host-sweep.test.ts
 @@ -19,6 +19,8 @@ import {
@@ -11,7 +11,7 @@ index bacbbb9a..8275ce8f 100644
    shouldCloseTaskSession,
  } from './host-sweep.js';
  import type { Session } from './types.js';
-@@ -295,6 +297,79 @@ describe('deleteOrphanProcessingClaims', () => {
+@@ -362,6 +364,79 @@ describe('deleteOrphanProcessingClaims', () => {
    });
  });
  
@@ -91,7 +91,7 @@ index bacbbb9a..8275ce8f 100644
  describe('resetStuckProcessingRows — orphan claim cleanup', () => {
    it('deletes orphan processing_ack rows so next sweep tick does not see them', () => {
      const { inDb, outDb } = makeSessionDbs();
-@@ -353,6 +428,47 @@ describe('resetStuckProcessingRows — orphan claim cleanup', () => {
+@@ -441,6 +516,47 @@ describe('getDueInboundMessages', () => {
    });
  });
  

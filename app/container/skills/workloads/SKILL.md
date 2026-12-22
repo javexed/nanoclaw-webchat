@@ -34,7 +34,9 @@ it.
 4. After a change: `ncl workloads redeploy --name myapp --file myapp/compose.yml`
    — no approval while the images, capabilities and size are the approved
    ones. A new image or tag, an added capability or more memory/CPU needs `up`
-   (a new card).
+   (a new card). The build runs in the background: the command returns
+   at once and the result arrives as a message. Wait for it; do not run it
+   again.
 
 A redeploy keeps the app up: people keep using the previous version while
 the new one builds, and are switched over in the few seconds the containers

@@ -15,6 +15,30 @@ const ASSETS = [
   '/logo-dark.svg',
   '/logo-light.svg',
 ];
+// The SHA-256 (base64) of each file as the server had it when it served this
+// worker (computeSwAssetHashes in server.ts; '/' is index.html). A cached copy
+// that doesn't match (one a script of this origin wrote into the cache) is
+// never served: it is dropped and fetched again. Not filled in: nothing is
+// served from the cache.
+const HASHES = /*__ASSET_HASHES__*/ {};
+
+/** The cached copy of `key` if it is what the server served; else null (and dropped). */
+async function verified(cached, key) {
+  if (!cached) return null;
+  const want = HASHES[key === '/' ? '/index.html' : key];
+  try {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await cached.clone().arrayBuffer()));
+    if (want && btoa(String.fromCharCode(...digest)) === want) return cached;
+  } catch {
+    /* unreadable: as a mismatch */
+  }
+  caches
+    .open(CACHE)
+    .then((c) => c.delete(key))
+    .catch(() => {});
+  return null;
+}
+
 const VENDORED = new Set(['/marked.min.js', '/dompurify.min.js', '/vue.runtime.min.js', '/logo-dark.svg', '/logo-light.svg']);
 
 self.addEventListener('install', (e) => {
@@ -134,10 +158,10 @@ async function navigate(request, cacheKey) {
       new Promise((_, reject) => setTimeout(() => reject(new Error('slow')), NAV_TIMEOUT_MS)),
     ]);
   } catch {
-    return (await caches.match(cacheKey || '/')) || offlineResponse();
+    return (await verified(await caches.match(cacheKey || '/'), cacheKey || '/')) || offlineResponse();
   }
   if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) return res;
-  return (cacheKey && (await caches.match(cacheKey))) || res;
+  return (cacheKey && (await verified(await caches.match(cacheKey), cacheKey))) || res;
 }
 
 /** A real Response for a request we could not fetch and have not cached. */
@@ -146,9 +170,13 @@ function offlineResponse() {
 }
 
 self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  // Other origins are never ours: the browser fetches them under the page's
+  // CSP (this worker's own policy is connect-src 'self', so re-fetching here
+  // would block the page's probes of derp1.tailscale.com / gstatic.com).
+  if (self.location && url.origin !== self.location.origin) return;
   if (e.request.url.includes('/api/') || e.request.url.includes('/ws')) return;
 
-  const url = new URL(e.request.url);
   // The sign-in front door's own endpoints (EasyAuth's /.auth/login, /.auth/refresh, …): never ours to answer.
   if (url.pathname.startsWith('/.auth/')) return;
 
@@ -159,7 +187,12 @@ self.addEventListener('fetch', (e) => {
 
   // Vendored libs: cache-first (they never change)
   if (VENDORED.has(url.pathname)) {
-    e.respondWith(caches.match(e.request).then((cached) => cached || fetch(e.request)));
+    e.respondWith(
+      caches
+        .match(e.request)
+        .then((cached) => verified(cached, url.pathname))
+        .then((cached) => cached || fetch(e.request)),
+    );
     return;
   }
 
@@ -177,8 +210,10 @@ self.addEventListener('fetch', (e) => {
   // (dynamic/unknown non-/api/ responses) is fetched but never cached, so the
   // app cache can't grow unboundedly.
   const cacheKey = ASSETS.includes(url.pathname) ? url.pathname : null;
+  // Only the shell's own files come from the cache, and only as the server had them.
+  const fromCache = (key) => (key ? caches.match(key).then((c) => verified(c, key)) : Promise.resolve(null));
   e.respondWith(
-    caches.match(cacheKey || e.request).then((cached) => {
+    fromCache(cacheKey).then((cached) => {
       if (cached) return cached;
       return fetch(e.request)
         .then((res) => {
@@ -199,7 +234,7 @@ self.addEventListener('fetch', (e) => {
           // Degrade instead. Any cached copy beats a hard failure, and
           // everything else gets a real Response so the caller sees a status
           // rather than an exception. (Page loads are navigate(), above.)
-          return caches.match(e.request).then((stale) => stale || offlineResponse());
+          return fromCache(cacheKey).then((stale) => stale || offlineResponse());
         });
     }),
   );
