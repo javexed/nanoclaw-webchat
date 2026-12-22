@@ -1,17 +1,17 @@
 diff --git a/container/agent-runner/src/providers/claude.ts b/container/agent-runner/src/providers/claude.ts
-index 3c3faa42..acb228d1 100644
+index c4cc505e..ce29d030 100644
 --- a/container/agent-runner/src/providers/claude.ts
 +++ b/container/agent-runner/src/providers/claude.ts
-@@ -20,6 +20,8 @@ import {
- // read the SDK's on-disk .jsonl, which no other provider has.
- import { archiveClaudeTranscript, rotateClaudeContinuation } from './claude-history.js';
+@@ -39,6 +39,8 @@ import {
+   type PendingRefusalRecovery,
+ } from './claude-refusal.js';
  import { registerProvider } from './provider-registry.js';
 +import { noteServedModel } from '../served-model.js';
 +import { refuseRedactedWrite, TOOL_RESULT_GUARD_HOOK } from '../tool-result-guard.js';
  import type { AgentProvider, AgentQuery, ProviderEvent, ProviderOptions, QueryInput } from './types.js';
  
  function log(msg: string): void {
-@@ -115,6 +117,27 @@ class MessageStream {
+@@ -152,6 +154,27 @@ class MessageStream {
    }
  }
  
@@ -39,7 +39,7 @@ index 3c3faa42..acb228d1 100644
  /**
   * PreToolUse hook: record the current tool + its declared timeout so the host
   * sweep can widen its stuck tolerance while Bash is running a long-declared
-@@ -130,6 +153,17 @@ const preToolUseHook: HookCallback = async (input) => {
+@@ -167,6 +190,17 @@ const preToolUseHook: HookCallback = async (input) => {
        stopReason: `Tool '${toolName}' is not available in this environment — use the nanoclaw equivalent.`,
      } as unknown as ReturnType<HookCallback>;
    }
@@ -57,7 +57,7 @@ index 3c3faa42..acb228d1 100644
    // Bash exposes its timeout via the tool_input.timeout field (ms). Any other
    // tool: no declared timeout.
    const declaredTimeoutMs =
-@@ -211,6 +245,13 @@ const CLAUDE_CODE_AUTO_COMPACT_WINDOW = process.env.CLAUDE_CODE_AUTO_COMPACT_WIN
+@@ -248,6 +282,13 @@ const CLAUDE_CODE_AUTO_COMPACT_WINDOW = process.env.CLAUDE_CODE_AUTO_COMPACT_WIN
  const STALE_SESSION_RE = /no conversation found|ENOENT.*\.jsonl|session.*not found/i;
  
  export class ClaudeProvider implements AgentProvider {
@@ -71,7 +71,7 @@ index 3c3faa42..acb228d1 100644
    private assistantName?: string;
    private mcp: ReturnType<typeof resolveClaudeMcpServers>;
    private inference: ReturnType<typeof resolveClaudeInference>;
-@@ -226,6 +267,7 @@ export class ClaudeProvider implements AgentProvider {
+@@ -265,6 +306,7 @@ export class ClaudeProvider implements AgentProvider {
     */
    constructor(options: ProviderOptions, configuration: ResolvedRuntimeConfiguration) {
      this.assistantName = options.assistantName;
@@ -79,7 +79,7 @@ index 3c3faa42..acb228d1 100644
      this.mcp = configuration.mcpServers as ReturnType<typeof resolveClaudeMcpServers>;
      this.additionalDirectories = options.additionalDirectories;
      this.inference = configuration.inference as ReturnType<typeof resolveClaudeInference>;
-@@ -281,8 +323,16 @@ export class ClaudeProvider implements AgentProvider {
+@@ -355,8 +397,16 @@ export class ClaudeProvider implements AgentProvider {
          // session's first request and resends that record on every resume, so
          // a resumed agent would keep its old name and destination list until
          // compaction. snapshot: false renders it fresh each time.
@@ -97,7 +97,7 @@ index 3c3faa42..acb228d1 100644
            : undefined,
          allowedTools: [...this.mcp.allowedTools],
          disallowedTools: [...this.executionPolicy.disallowedTools],
-@@ -302,7 +352,26 @@ export class ClaudeProvider implements AgentProvider {
+@@ -376,7 +426,26 @@ export class ClaudeProvider implements AgentProvider {
          // then the execution policy's fixed keys, spread last so per-group
          // input can never override them. Both are Settings members rather
          // than query options, which is why they ride `settings`.
@@ -125,7 +125,7 @@ index 3c3faa42..acb228d1 100644
          mcpServers: this.mcp.mcpServers,
          hooks: {
            PreToolUse: [{ hooks: [preToolUseHook] }],
-@@ -328,6 +397,10 @@ export class ClaudeProvider implements AgentProvider {
+@@ -420,6 +489,10 @@ export class ClaudeProvider implements AgentProvider {
          // is working. Deltas arrive per token and carry no content for us, so
          // they count at most once per second, and not as messages.
          if (message.type === 'stream_event') {
@@ -136,9 +136,9 @@ index 3c3faa42..acb228d1 100644
            const now = Date.now();
            if (now - lastStreamActivityAt < STREAM_ACTIVITY_INTERVAL_MS) continue;
            lastStreamActivityAt = now;
-@@ -340,6 +413,16 @@ export class ClaudeProvider implements AgentProvider {
-         if (message.type === 'system' && message.subtype === 'init') {
-           yield { type: 'init', continuation: message.session_id };
+@@ -465,6 +538,16 @@ export class ClaudeProvider implements AgentProvider {
+             );
+           }
          } else if (message.type === 'assistant') {
 +          // Which model answered: behind a routing proxy it is not the configured one.
 +          // A subagent's messages (parent_tool_use_id set) name the subagent's model,
@@ -153,7 +153,7 @@ index 3c3faa42..acb228d1 100644
            // Surface each assistant message's text as it streams in. The final
            // `result` event only carries the LAST assistant text — a wrapped
            // <message> block composed between tool calls would otherwise be
-@@ -356,9 +439,36 @@ export class ClaudeProvider implements AgentProvider {
+@@ -481,9 +564,36 @@ export class ClaudeProvider implements AgentProvider {
            // result reports. Blocks split across ASSISTANT MESSAGES (a tool
            // call between them) remain unparseable mid-turn by design; the
            // poll-loop's midTurnSent===0 fallback and wrap-nudge cover that.

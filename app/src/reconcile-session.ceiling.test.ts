@@ -60,6 +60,7 @@ function fakeMailbox() {
     applyProcessingAcks: () => {},
     getTerminalProcessingAcks: () => [],
     countDueMessages: () => 0,
+    getDueInboundMessages: () => [],
     getProcessingClaims: () => [...state.claims],
     getContainerState: () => null,
     getMessageForRetry: () => null,
@@ -81,7 +82,11 @@ async function ceilingPass(incarnation: number, withStuckTurn: boolean): Promise
   if (state.incarnation !== incarnation || !state.startedAtMs)
     state.startedAtMs = Date.now() - 2 * 60 * 60 * 1000 - incarnation;
   state.incarnation = incarnation;
-  state.claims = withStuckTurn ? [{ messageId: `m-${incarnation}`, statusChanged: new Date().toISOString() }] : [];
+  // A stuck turn was claimed when the container started and has been silent since:
+  // a fresh claim would defer the ceiling (it is work about to be answered).
+  state.claims = withStuckTurn
+    ? [{ messageId: `m-${incarnation}`, statusChanged: new Date(state.startedAtMs).toISOString() }]
+    : [];
   await reconcileSession('sess-1');
 }
 

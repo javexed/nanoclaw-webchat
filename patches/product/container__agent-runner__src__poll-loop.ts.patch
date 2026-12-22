@@ -1,5 +1,5 @@
 diff --git a/container/agent-runner/src/poll-loop.ts b/container/agent-runner/src/poll-loop.ts
-index 1cf008ef..eafe6a72 100644
+index 872b24c5..a19ef9aa 100644
 --- a/container/agent-runner/src/poll-loop.ts
 +++ b/container/agent-runner/src/poll-loop.ts
 @@ -1,4 +1,4 @@
@@ -16,11 +16,8 @@ index 1cf008ef..eafe6a72 100644
  import { clearStaleProcessingAcks } from './db/container-state.js';
  import { resolveDestinationThread } from './db/session-routing.js';
  import { touchHeartbeat } from './heartbeat.js';
-@@ -27,25 +28,39 @@ import {
-   isClearCommand,
-   isRunnerCommand,
+@@ -30,23 +31,36 @@ import {
    isSessionEcho,
-+  originOf,
    stripInternalTags,
    type RoutingContext,
 +  redactSecrets,
@@ -57,7 +54,7 @@ index 1cf008ef..eafe6a72 100644
  } from './runner-hooks.js';
  
  /** Consecutive driver-classified failures before a fresh runner is required. */
-@@ -73,14 +88,22 @@ export interface PollLoopConfig {
+@@ -74,14 +88,22 @@ export interface PollLoopConfig {
    systemContext?: {
      instructions?: string;
    };
@@ -80,7 +77,7 @@ index 1cf008ef..eafe6a72 100644
  /**
   * Main poll loop. Runs indefinitely until the process is killed.
   *
-@@ -91,6 +114,23 @@ export interface PollLoopConfig {
+@@ -92,6 +114,23 @@ export interface PollLoopConfig {
   * 5. Mark messages completed
   * 6. Loop
   */
@@ -104,7 +101,7 @@ index 1cf008ef..eafe6a72 100644
  export async function runPollLoop(config: PollLoopConfig): Promise<void> {
    // Contract providers declare these; a contractless (legacy payload)
    // provider keeps declaring them as instance flags, exactly as before.
-@@ -98,9 +138,11 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
+@@ -99,9 +138,11 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
    const nativeSlashCommands = config.providerContract
      ? config.providerContract.commands.formatting === 'native'
      : (legacy.supportsNativeSlashCommands ?? false);
@@ -119,7 +116,7 @@ index 1cf008ef..eafe6a72 100644
  
    // Resume the agent's prior session from a previous container run if one
    // was persisted. The continuation is opaque to the poll-loop — the
-@@ -137,7 +179,14 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
+@@ -138,7 +179,14 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
    while (true) {
      if (config.signal?.aborted) return;
      // Skip system messages — they're responses for MCP tools (e.g., ask_user_question)
@@ -135,18 +132,7 @@ index 1cf008ef..eafe6a72 100644
      isFirstPoll = false;
      pollCount++;
  
-@@ -185,9 +234,7 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
-         await writeMessageOut({
-           id: generateId(),
-           kind: 'chat',
--          platform_id: routing.platformId,
--          channel_type: routing.channelType,
--          thread_id: routing.threadId,
-+          ...originOf(msg),
-           content: JSON.stringify({ text: 'Session cleared.' }),
-         });
-         commandIds.push(msg.id);
-@@ -269,9 +316,16 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
+@@ -282,9 +330,16 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
      // Format messages: passthrough commands get raw text (only if the
      // provider natively handles slash commands), others get XML.
      const prompt = formatMessagesWithCommands(keep, nativeSlashCommands, config.providerName);
@@ -163,7 +149,7 @@ index 1cf008ef..eafe6a72 100644
      const query = config.provider.query({
        prompt,
        continuation,
-@@ -286,6 +340,79 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
+@@ -299,6 +354,79 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
      // a2a return-path routing. Re-published at every turn boundary inside
      // processQuery as later messages are answered.
      publishReplyRoute(routing);
@@ -243,7 +229,7 @@ index 1cf008ef..eafe6a72 100644
      // Forward a loop stop to the ACTIVE query. The stream deliberately stays
      // open between turns, so the loop can be parked inside processQuery when
      // config.signal fires; without this, the "stopped" loop's query — and its
-@@ -296,9 +423,8 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
+@@ -309,9 +437,8 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
      const abortActiveQuery = () => query.abort();
      if (config.signal?.aborted) abortActiveQuery();
      else config.signal?.addEventListener('abort', abortActiveQuery, { once: true });
@@ -254,7 +240,7 @@ index 1cf008ef..eafe6a72 100644
          query,
          routing,
          processingIds,
-@@ -309,11 +435,140 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
+@@ -322,11 +449,140 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
          midTurnCompleteDelivery,
          config.signal,
          turnContext, // seam
@@ -395,7 +381,7 @@ index 1cf008ef..eafe6a72 100644
      } catch (err) {
        log(`Query error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
  
-@@ -325,30 +580,58 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
+@@ -345,30 +601,58 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
          continuation = undefined;
          clearContinuation(config.providerName);
        }
@@ -473,7 +459,7 @@ index 1cf008ef..eafe6a72 100644
        if (retried) {
          if (retried.continuation && retried.continuation !== continuation) {
            continuation = retried.continuation;
-@@ -380,6 +663,37 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
+@@ -400,6 +684,37 @@ export async function runPollLoop(config: PollLoopConfig): Promise<void> {
    }
  }
  
@@ -511,7 +497,7 @@ index 1cf008ef..eafe6a72 100644
  /**
   * Format messages, handling passthrough commands differently.
   * When the provider handles slash commands natively (Claude Code),
-@@ -418,8 +732,51 @@ function formatMessagesWithCommands(
+@@ -438,8 +753,51 @@ function formatMessagesWithCommands(
    return parts.join('\n\n');
  }
  
@@ -563,7 +549,7 @@ index 1cf008ef..eafe6a72 100644
  }
  
  export async function processQuery(
-@@ -441,7 +798,33 @@ export async function processQuery(
+@@ -461,7 +819,33 @@ export async function processQuery(
     */
    midTurnCompleteDelivery = false,
    signal?: AbortSignal,
@@ -598,18 +584,16 @@ index 1cf008ef..eafe6a72 100644
  ): Promise<QueryResult> {
    // adoptTurn mutates routing in place; keep the caller's batch route intact.
    routing = { ...routing };
-@@ -451,6 +834,10 @@ export async function processQuery(
+@@ -471,6 +855,8 @@ export async function processQuery(
    // Once-per-turn guard for the task-run "<message> block was not delivered"
    // nudge — mirrors unwrappedNudged for chat turns.
    let taskBlockNudged = false;
-+  // Once-per-turn guard for the empty-result nudge (see the result handler).
-+  let emptyNudged = false;
 +  // The turn answers a slash command, not a message: no empty-result nudge.
 +  let commandTurn = commandQuery;
    // How many <message> blocks were delivered from 'text' events this turn
    // (chat runs, mid-turn delivery providers only). A frame-local count, never
    // keyed by content: it feeds the result door's nudge decision ("did this
-@@ -488,6 +875,21 @@ export async function processQuery(
+@@ -508,6 +894,21 @@ export async function processQuery(
    // oldest unanswered prompt. Retries append the original user prompt at
    // their position in the provider input queue.
    const archivePrompts: string[] = initialPrompt ? [initialPrompt] : [];
@@ -631,34 +615,32 @@ index 1cf008ef..eafe6a72 100644
    // Where replies go is a property of the TURN, not the query. The query
    // stays open across turns (below), so a message pushed after the previous
    // answer finished is a new turn and replies go to ITS thread; a message
-@@ -500,6 +902,8 @@ export async function processQuery(
+@@ -521,6 +922,7 @@ export async function processQuery(
      routing: RoutingContext;
      unwrappedNudged: boolean;
      taskBlockNudged: boolean;
-+    emptyNudged?: boolean;
 +    commandTurn?: boolean;
      nudgedWindow?: SeqWindow;
    };
    const queuedTurns: QueuedTurn[] = [];
-@@ -511,6 +915,8 @@ export async function processQuery(
+@@ -539,6 +941,7 @@ export async function processQuery(
      Object.assign(routing, next.routing);
      unwrappedNudged = next.unwrappedNudged;
      taskBlockNudged = next.taskBlockNudged;
-+    emptyNudged = next.emptyNudged ?? false;
 +    commandTurn = next.commandTurn ?? false;
      nudgedWindow = next.nudgedWindow;
+     turnMessageIds = messageIds;
      publishReplyRoute(routing);
-     answering = true;
-@@ -519,7 +925,7 @@ export async function processQuery(
+@@ -548,7 +951,7 @@ export async function processQuery(
    // Preserve its original route, prompt and retry guards until it is answered.
    const pushRetry = (prompt: string, retryOf?: SeqWindow): void => {
      query.push(prompt);
 -    queuedTurns.push({ routing: { ...routing }, unwrappedNudged, taskBlockNudged, nudgedWindow: retryOf });
-+    queuedTurns.push({ routing: { ...routing }, unwrappedNudged, taskBlockNudged, nudgedWindow: retryOf, emptyNudged, commandTurn });
++    queuedTurns.push({ routing: { ...routing }, unwrappedNudged, taskBlockNudged, nudgedWindow: retryOf, commandTurn });
      archivePrompts.push(archivePrompts[0] ?? initialPrompt);
    };
  
-@@ -534,8 +940,19 @@ export async function processQuery(
+@@ -563,8 +966,19 @@ export async function processQuery(
    // will kill the container and messages get reset to pending.
    let pollInFlight = false;
    let endedForCommand = false;
@@ -678,7 +660,7 @@ index 1cf008ef..eafe6a72 100644
      if (done || pollInFlight || endedForCommand) return;
      pollInFlight = true;
  
-@@ -543,6 +960,25 @@ export async function processQuery(
+@@ -572,6 +986,25 @@ export async function processQuery(
        try {
          const pending = getPendingMessages();
  
@@ -704,7 +686,7 @@ index 1cf008ef..eafe6a72 100644
          // Slash commands need a fresh query: /clear resets the SDK's
          // resume id (fixed at sdkQuery() time); admin/passthrough commands
          // (/compact, /cost, …) only dispatch when they're the first input
-@@ -575,7 +1011,7 @@ export async function processQuery(
+@@ -604,7 +1037,7 @@ export async function processQuery(
          // db/messages-in.ts).
          const hasFollowUpTrigger = pending.some((m) => m.kind !== 'system' && m.trigger === 1);
          const newMessages = pending.filter((m) => m.kind !== 'system' && (m.trigger === 1 || hasFollowUpTrigger));
@@ -713,7 +695,7 @@ index 1cf008ef..eafe6a72 100644
  
          // Accumulated context must not engage a warm query by itself.
          if (!newMessages.some((m) => m.trigger === 1)) return;
-@@ -680,6 +1116,32 @@ export async function processQuery(
+@@ -714,6 +1147,32 @@ export async function processQuery(
            midTurnReplied += scan.replied;
            midTurnTail = scan.tail;
          }
@@ -745,8 +727,25 @@ index 1cf008ef..eafe6a72 100644
 +        markCompleted(initialBatchIds);
        } else if (event.type === 'result') {
          // A result — with or without text — means the turn is done. Mark
-         // the initial batch completed now so the host sweep doesn't see
-@@ -701,6 +1163,11 @@ export async function processQuery(
+         // the messages it answered (the initial batch, or a follow-up)
+@@ -749,7 +1208,15 @@ export async function processQuery(
+           !unwrappedNudged &&
+           queuedTurns.length === 0 &&
+           midTurnReplied === 0 &&
+-          !repliedInWindow(turnStartSeq, routing);
++          !repliedInWindow(turnStartSeq, routing) &&
++          // Not after a Stop or a pending command: that query is being aborted.
++          // Not for a lenient (local) model, whose answer would reach the room as
++          // unwrapped prose, an agent-to-agent turn, or a slash command.
++          !signal?.aborted &&
++          !endedForCommand &&
++          !lenient &&
++          !commandTurn &&
++          routing.channelType !== 'agent';
+         const pushAnswerNudge = (): void => {
+           unwrappedNudged = true;
+           log('No-answer nudge pushed: empty result and nothing was sent this turn');
+@@ -768,6 +1235,11 @@ export async function processQuery(
              // content: mid-turn streaming is the single content door. The
              // result door's remaining job is the nudge decision.
              suppressDelivery: midTurnCompleteDelivery,
@@ -758,7 +757,7 @@ index 1cf008ef..eafe6a72 100644
            });
            // Completed partial output remains deliverable, but an explicit
            // provider failure must keep its status and never trigger a retry.
-@@ -712,11 +1179,37 @@ export async function processQuery(
+@@ -779,11 +1251,37 @@ export async function processQuery(
            // second run summary.
            const archivedResult = [resultText, failed ? event.error : undefined].filter(Boolean).join('\n');
            if (routing.taskRun && !taskBlockNudged) await autoAppendTaskLog(archivedResult);
@@ -795,52 +794,10 @@ index 1cf008ef..eafe6a72 100644
 +            // A cause the user can act on (the model is gone from its server) says so.
 +            const notice =
 +              failureNotice(event.error) ?? safeguardNotice(event.error ?? resultText) ?? event.error ?? GENERIC_FAILURE_NOTICE;
-             if (sendsFailureNotice(routing)) await deliverErrorResult(routing, notice);
-             // Keep the reason in the runner log, since the skipped notice may
-             // be the only place it would have been recorded.
-@@ -766,7 +1259,40 @@ export async function processQuery(
-           // Each result consumes one input; retries carry their original
-           // user prompt at their own position in the FIFO queue.
-           archivePrompts.shift();
--        } else archivePrompts.shift();
-+        } else {
-+          // An empty result with nothing delivered this turn. It has come back
-+          // while the model was still working (a turn whose answer then landed
-+          // 11 s later, after the turn had been closed — its tool calls refused,
-+          // its reply dropped, and the empty-turn net telling the caller the
-+          // agent had failed). Keep the query open with one nudge instead: a
-+          // late reply still delivers, and a model with nothing to say answers
-+          // <internal>. Only an empty nudge as well reaches the empty-turn net.
-+          // A reaction is written as a chat row but is not a reply: a turn that
-+          // only reacted still gets the nudge.
-+          const delivered = midTurnSent > 0 || chatRowsInWindow(turnStartSeq).some((row) => !isReactionRow(row));
-+          // Not after a Stop or a pending command: that query is being aborted.
-+          // Not for a lenient (local) model, whose answer would reach the room as
-+          // unwrapped prose, an agent-to-agent turn, or a slash command.
-+          if (
-+            !delivered &&
-+            !emptyNudged &&
-+            !routing.taskRun &&
-+            !signal?.aborted &&
-+            !endedForCommand &&
-+            !lenient &&
-+            !commandTurn &&
-+            routing.channelType !== 'agent'
-+          ) {
-+            emptyNudged = true;
-+            log('Empty result with nothing delivered — nudging once before giving up on the turn');
-+            pushRetry(
-+              '<system>Your turn ended without a reply. If you have already sent it, or there is nothing to send, ' +
-+                'answer with <internal>done</internal>. Otherwise send your reply now.</system>',
-+            );
-+          }
-+          // After the retry is queued: pushRetry archives the prompt this turn answered.
-+          archivePrompts.shift();
-+        }
-         // Turn boundary: reset the per-turn sent count after the result's
-         // nudge decision has used it. A nudge retry re-counts via its own
-         // text events before the retry result, so resetting on every result
-@@ -805,7 +1331,9 @@ export async function processQuery(
+             if (sendsFailureNotice(routing)) {
+               await deliverErrorResult(routing, notice);
+               noticedFailure.push(routing);
+@@ -896,14 +1394,16 @@ export async function processQuery(
        // Retrying the same route or several queued turns in one thread needs
        // only one notice. The host picks an a2a reply's session by in_reply_to,
        // so agent routes also compare it.
@@ -848,11 +805,10 @@ index 1cf008ef..eafe6a72 100644
 +      // A stale resume is not a failure the person should hear about: the
 +      // caller reruns the turn on a fresh session (runPollLoop's catch).
 +      const failedRoutes = staleResult ? [] : [...(answering ? [routing] : []), ...queuedTurns.map((turn) => turn.routing)];
-       const noticed: RoutingContext[] = [];
+       const noticed: RoutingContext[] = [...noticedFailure];
        for (const target of failedRoutes) {
          if (!sendsFailureNotice(target)) continue;
-@@ -821,7 +1349,7 @@ export async function processQuery(
-           continue;
+         if (noticed.some((prior) => sameNoticeRoute(prior, target))) continue;
          noticed.push(target);
          try {
 -          await deliverErrorResult(target, GENERIC_FAILURE_NOTICE);
@@ -860,7 +816,7 @@ index 1cf008ef..eafe6a72 100644
          } catch (noticeError) {
            log(
              `Failed to deliver query error notice: ${noticeError instanceof Error ? noticeError.message : String(noticeError)}`,
-@@ -829,15 +1357,45 @@ export async function processQuery(
+@@ -911,8 +1411,25 @@ export async function processQuery(
          }
        }
      }
@@ -886,7 +842,8 @@ index 1cf008ef..eafe6a72 100644
      throw err;
    } finally {
      done = true;
-     clearInterval(pollHandle);
+@@ -922,7 +1439,20 @@ export async function processQuery(
+     if (turnMessageIds.length > 0) markCompleted(turnMessageIds);
    }
  
 -  return { continuation: queryContinuation };
@@ -907,7 +864,7 @@ index 1cf008ef..eafe6a72 100644
  }
  
  function notifyExchangeComplete(
-@@ -882,9 +1440,37 @@ function sendsFailureNotice(routing: RoutingContext): boolean {
+@@ -967,6 +1497,32 @@ function sendsFailureNotice(routing: RoutingContext): boolean {
    return !routing.taskRun && !!routing.platformId && !!routing.channelType && !routing.failureNoticeWake;
  }
  
@@ -937,6 +894,11 @@ index 1cf008ef..eafe6a72 100644
 +  return true;
 +}
 +
+ /**
+  * Would a failure notice on `b` repeat one already sent on `a`? One notice
+  * per thread is enough; the host picks an a2a reply's session by
+@@ -983,7 +1539,9 @@ function sameNoticeRoute(a: RoutingContext, b: RoutingContext): boolean {
+ 
  /** Send the dedicated provider error or a generic failure notice. */
  async function deliverErrorResult(routing: RoutingContext, text: string): Promise<void> {
 +  if (await limitNoticeInstead(routing)) return;
@@ -945,7 +907,7 @@ index 1cf008ef..eafe6a72 100644
    await writeMessageOut({
      id: generateId(),
      in_reply_to: routing.inReplyTo,
-@@ -904,6 +1490,27 @@ async function deliverErrorResult(routing: RoutingContext, text: string): Promis
+@@ -1003,6 +1561,27 @@ async function deliverErrorResult(routing: RoutingContext, text: string): Promis
   * The agent must always wrap output in <message to="name">...</message>
   * blocks, even with a single destination. Bare text is scratchpad only.
   */
@@ -973,7 +935,7 @@ index 1cf008ef..eafe6a72 100644
  export interface TaskMessageBlock {
    to: string;
    body: string;
-@@ -926,6 +1533,19 @@ interface ResultDispatchCounts {
+@@ -1025,6 +1604,19 @@ interface ResultDispatchCounts {
    midTurnReplied?: number;
    /** On a wrap-nudge retry: rows the nudged turn wrote. An exact repeat of one is not sent again. */
    nudgedWindow?: SeqWindow;
@@ -993,7 +955,17 @@ index 1cf008ef..eafe6a72 100644
    /**
     * Providers declaring `textDelivery: 'mid-turn-complete'`: the result door NEVER delivers
     * content. Mid-turn streaming (parse-time block delivery plus cross-
-@@ -1140,6 +1760,15 @@ function chatRowsInWindow(afterSeq: number, uptoSeq = Infinity): MessageOutRow[]
+@@ -1251,6 +1843,9 @@ function repliedInWindow(afterSeq: number, routing: RoutingContext): boolean {
+       (message) =>
+         (message.seq ?? 0) > afterSeq &&
+         (message.kind === 'chat' || message.kind === 'chat-sdk') &&
++        // A reaction is written as a chat row but is not a reply: a turn that
++        // only reacted still gets the nudge.
++        !isReactionRow(message) &&
+         (message.channel_type !== 'agent' ||
+           (routing.channelType === 'agent' && message.platform_id === routing.platformId)),
+     );
+@@ -1260,6 +1855,15 @@ function repliedInWindow(afterSeq: number, routing: RoutingContext): boolean {
    }
  }
  
@@ -1006,10 +978,10 @@ index 1cf008ef..eafe6a72 100644
 +  }
 +}
 +
- const INFORMED_NUDGE_QUOTE_MAX = 200;
- const INFORMED_NUDGE_ROWS_MAX = 3;
- 
-@@ -1223,7 +1852,9 @@ function wasWrittenInSeqWindow(dest: DestinationEntry, body: string, afterSeq: n
+ /** Nudge for a chat turn that ended with no answer and sent nothing. */
+ export function buildNoAnswerNudge(destinationNames: string): string {
+   return (
+@@ -1353,7 +1957,9 @@ function wasWrittenInSeqWindow(dest: DestinationEntry, body: string, afterSeq: n
    // delivery, and the write surfaces any real DB breakage loudly.
    return chatRowsInWindow(afterSeq, uptoSeq).some(
      (message) =>
@@ -1020,7 +992,7 @@ index 1cf008ef..eafe6a72 100644
    );
  }
  
-@@ -1260,6 +1891,30 @@ export async function dispatchResultText(
+@@ -1390,6 +1996,30 @@ export async function dispatchResultText(
    text = text.replace(INTERNAL_SPAN_RE, '');
    const MESSAGE_RE = /<message\s+to="([^"]+)"\s*>([\s\S]*?)<\/message>/g;
  
@@ -1051,7 +1023,7 @@ index 1cf008ef..eafe6a72 100644
    let match: RegExpExecArray | null;
    // Blocks delivered mid-turn count toward this turn's sent total — a final
    // text with no (new) blocks after a mid-turn delivery is scratchpad, not an
-@@ -1274,7 +1929,6 @@ export async function dispatchResultText(
+@@ -1404,7 +2034,6 @@ export async function dispatchResultText(
    const taskBlocks: TaskMessageBlock[] = [];
    let lastIndex = 0;
    const scratchpadParts: string[] = [];
@@ -1059,7 +1031,7 @@ index 1cf008ef..eafe6a72 100644
    while ((match = MESSAGE_RE.exec(text)) !== null) {
      if (match.index > lastIndex) {
        scratchpadParts.push(text.slice(lastIndex, match.index));
-@@ -1295,7 +1949,7 @@ export async function dispatchResultText(
+@@ -1425,7 +2054,7 @@ export async function dispatchResultText(
        taskBlocks.push({ to: toName, body });
        continue;
      }
@@ -1068,7 +1040,7 @@ index 1cf008ef..eafe6a72 100644
      if (!dest) {
        log(`Unknown destination in <message to="${toName}">, dropping block`);
        scratchpadParts.push(`[dropped: unknown destination "${toName}"] ${body}`);
-@@ -1337,6 +1991,30 @@ export async function dispatchResultText(
+@@ -1467,6 +2096,30 @@ export async function dispatchResultText(
        log(`<message to="${toName}"> repeats a message the nudged turn already sent — not sent again`);
        continue;
      }
@@ -1099,7 +1071,7 @@ index 1cf008ef..eafe6a72 100644
      await sendToDestination(dest, body, routing);
      sent++;
      if (answersBatch(dest, routing)) replied++;
-@@ -1353,7 +2031,25 @@ export async function dispatchResultText(
+@@ -1483,7 +2136,25 @@ export async function dispatchResultText(
  
    // In a task run, plain final text is the NORMAL ending (it becomes the run
    // log) — never treat it as an undelivered reply or nudge the agent to wrap it.
@@ -1126,7 +1098,7 @@ index 1cf008ef..eafe6a72 100644
    if (hasUnwrapped) {
      log(
        replied > 0
-@@ -1438,7 +2134,8 @@ async function sendToDestination(dest: DestinationEntry, body: string, routing:
+@@ -1568,7 +2239,8 @@ async function sendToDestination(dest: DestinationEntry, body: string, routing:
      platform_id: platformId,
      channel_type: channelType,
      thread_id: destRouting?.threadId ?? null,

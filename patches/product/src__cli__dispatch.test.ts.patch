@@ -1,5 +1,5 @@
 diff --git a/src/cli/dispatch.test.ts b/src/cli/dispatch.test.ts
-index cde9ac00..2ca99553 100644
+index 6eeedc13..620aee86 100644
 --- a/src/cli/dispatch.test.ts
 +++ b/src/cli/dispatch.test.ts
 @@ -188,6 +188,25 @@ register({
@@ -81,10 +81,10 @@ index cde9ac00..2ca99553 100644
 +    expect(card.payload.frame.args).toMatchObject({ ok: true, approved: 'h1' });
 +  });
 +
-   it('approval replay preserves the original agent caller context', async () => {
-     mockGetContainerConfig.mockReturnValue({ cli_scope: 'group' });
-     mockGetSession.mockReturnValue({ id: 's1', agent_group_id: 'g1', messaging_group_id: 'mg1' });
-@@ -1226,3 +1294,39 @@ describe('approval card question', () => {
+   // A null thread (the host found none) must not come back absent, which reads as "unknown".
+   it.each<{ label: string; thread: { threadId?: string | null } }>([
+     { label: 'no thread', thread: {} },
+@@ -1231,3 +1299,39 @@ describe('approval card question', () => {
      expect(heldQuestionLines()[2]).toContain('x'.repeat(1500));
    });
  });
