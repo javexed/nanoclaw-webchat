@@ -70,3 +70,7 @@ moduleWebchatWorkloadSleep
 moduleWebchatDropRunners
 moduleWebchatModelEffort
 moduleWebchatWorkloadMoves
+moduleWebchatWorkloadComposeProject
+moduleWebchatWorkloadCarriedCaps
+moduleWebchatGateway
+moduleWebchatAppSignouts

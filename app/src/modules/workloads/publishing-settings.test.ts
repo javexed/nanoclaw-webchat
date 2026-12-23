@@ -66,12 +66,12 @@ describe('the Workloads and Confined builds lines', () => {
     expect(
       st(
         failed(
-          `the workload slice ${SLICE} does not exist: run deploy/workloads-slice.sh --name ${SLICE} --memory <size> as root`,
+          `the workload slice ${SLICE} does not exist: run deploy/workloads-slice.sh --name ${SLICE} --memory 40% as root`,
         ),
       ),
     ).toMatchObject({
       text: 'Slice missing',
-      fix: `sudo bash /srv/nanoclaw/deploy/workloads-slice.sh --name ${SLICE} --memory 8G`,
+      fix: `sudo bash /srv/nanoclaw/deploy/workloads-slice.sh --name ${SLICE} --memory 40%`,
     });
     expect(st(failed(`${SLICE} has no memory ceiling (MemoryMax)`)).text).toBe('Slice missing');
     expect(st(failed('docker compose is not installed on this host')).text).toBe('Docker Compose missing');

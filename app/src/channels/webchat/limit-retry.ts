@@ -78,6 +78,11 @@ async function pendingFor(roomId: string, threadId: string): Promise<LimitRetry 
   )) as LimitRetry | undefined;
 }
 
+/** Whether a retry is pending for this room thread (rate-limit-resume.ts then stays out of it). */
+export async function limitRetryPending(roomId: string, threadId: string): Promise<boolean> {
+  return (await pendingFor(roomId, threadId)) !== undefined;
+}
+
 /**
  * What clients are told about a thread's retry; `retry_at: null` means none is
  * pending. `by` is the scheduler's sender name, so a client can offer Cancel to

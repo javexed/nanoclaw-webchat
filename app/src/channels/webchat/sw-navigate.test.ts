@@ -115,7 +115,7 @@ describe('sw.js page loads', () => {
     expect(await load(async () => net, { '/': shell }, RAW)('https://chat.example/')).toBe(net);
   });
 
-  it('leaves other origins, the API and sockets to the browser', () => {
+  it('leaves other origins, the API, sockets and published apps to the browser', () => {
     const handlers: Record<string, (e: unknown) => void> = {};
     vm.runInNewContext(SW, {
       self: {
@@ -130,10 +130,28 @@ describe('sw.js page loads', () => {
       'https://www.gstatic.com/generate_204',
       'https://chat.example/api/rooms',
       'https://chat.example/ws',
+      'https://chat.example/ws/apps/x/~t/s',
+      'https://chat.example/apps/x/~t/a.js',
     ]) {
       let answered = false;
       handlers.fetch!({ request: { url, mode: 'cors' }, respondWith: () => (answered = true) });
       expect(answered, url).toBe(false);
+    }
+  });
+
+  it('leaves page loads of published apps and their entry page to the browser', () => {
+    const handlers: Record<string, (e: unknown) => void> = {};
+    vm.runInNewContext(SW, {
+      self: { addEventListener: (n: string, fn: (e: unknown) => void) => (handlers[n] = fn), skipWaiting: () => {} },
+      URL,
+    });
+    for (const path of ['/apps/x/', '/app-open/x/', '/app-open/x/~sandbox']) {
+      let answered = false;
+      handlers.fetch!({
+        request: { url: `https://chat.example${path}`, mode: 'navigate' },
+        respondWith: () => (answered = true),
+      });
+      expect(answered, path).toBe(false);
     }
   });
 

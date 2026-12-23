@@ -6,12 +6,20 @@
 // apps to people. Nothing starts unless NANOCLAW_WORKLOADS=1 and the
 // preflight passes (preflight.ts); the gateway also needs its own settings.
 import { registerBuildRegistries, registerOwnNetworks } from '../../channels/webchat/egress-filter.js';
-import { registerWorkloadTunnel } from '../../channels/webchat/workload-tunnel.js';
+import {
+  registerWorkloadDown,
+  registerWorkloadStarting,
+  registerWorkloadTunnel,
+  registerWorkloadWaking,
+} from '../../channels/webchat/workload-tunnel.js';
 import { log } from '../../log.js';
 import { registerModuleSweep } from '../../module-sweep.js';
 import { registerOpenViaFilter } from '../container-egress/index.js';
 import { isLinked, openWorkerTcp, whenLinked } from '../machines/links.js';
 import './cli.js';
+import { adoptComposeProjects } from './compose-project.js';
+import { scanCarriedCaps } from './carried-scan.js';
+import { tickApps } from './apps/index.js';
 import { tickGateway } from './gateway/index.js';
 import { tickCloudflare } from './cloudflare/index.js';
 import { tickPorts } from './port/index.js';
@@ -19,8 +27,9 @@ import { tickTailnet } from './tailnet/index.js';
 import { pruneRoutes } from './publish.js';
 import { removeLeftCopies, scalingSweep } from './move.js';
 import { reconcileWorkloads } from './reconcile.js';
-import { sleepSweep, wakeOnUse, wakeWorkload } from './sleep.js';
+import { isWaking, justWoke, sleepSweep, wakeFailed, wakeOnUse, wakeWorkload } from './sleep.js';
 import { workloadsSwitchedOn } from './settings.js';
+import { failureNote, wakeNote } from './wake-note.js';
 import { buildRegistries, listWorkloads, workloadsReady } from './store.js';
 import { ensureWatcher } from './watch.js';
 import { askWorkerProbe } from './worker-isolation.js';
@@ -28,6 +37,11 @@ import { askWorkerProbe } from './worker-isolation.js';
 registerModuleSweep('workloads-reconcile', async () => {
   if (!workloadsSwitchedOn() || !(await workloadsReady())) return;
   ensureWatcher();
+  // Before reconcile reads any project name: rows from before compose_project.
+  await adoptComposeProjects().catch((err) =>
+    log.warn('Workloads: Compose project names not read', { err: String(err) }),
+  );
+  await scanCarriedCaps().catch((err) => log.warn('Workloads: carried capabilities not read', { err: String(err) }));
   await reconcileWorkloads();
 });
 
@@ -59,6 +73,30 @@ registerWorkloadTunnel(async (host, port) => {
     await Promise.race([wakeWorkload(w.id), new Promise((r) => setTimeout(r, WAKE_WAIT_MS).unref())]);
   if (w.node === 'local' || !isLinked(w.node)) return null;
   return () => openWorkerTcp(w.node, host, port);
+});
+
+// The /apps/ bridge: a sleeping stack answers "Starting…" at once (its wake
+// starts here, once: wakeWorkload runs one wake per stack), and a refused
+// connection just after a wake is "starting" too, not "not answering".
+const workloadAt = async (host: string) =>
+  (await workloadsReady())
+    ? ((await listWorkloads()).find((x) => Object.values(x.addresses).includes(host)) ?? null)
+    : null;
+registerWorkloadWaking(async (host) => {
+  const w = await workloadAt(host);
+  if (!w) return false;
+  if (isWaking(w.id)) return wakeNote(w);
+  if (w.state !== 'stopped' || w.asleepAt === null) return false;
+  return (await wakeOnUse(w.id)) === 'starting' ? wakeNote(w) : false;
+});
+registerWorkloadDown(async (host) => {
+  const w = await workloadAt(host);
+  if (!w || w.state !== 'stopped' || w.asleepAt === null || isWaking(w.id) || !wakeFailed(w.id)) return false;
+  return failureNote(w) ?? true;
+});
+registerWorkloadStarting(async (host) => {
+  const w = await workloadAt(host);
+  return !!w && (isWaking(w.id) || justWoke(w.id)) ? wakeNote(w) : false;
 });
 
 registerBuildRegistries(buildRegistries);
@@ -107,5 +145,6 @@ registerModuleSweep('workloads-gateway', async () => {
     log.warn('Cloudflare route: sweep failed', { err: String(err).slice(0, 300) }),
   );
   await tickPorts(on).catch((err) => log.warn('Tailnet ports route: sweep failed', { err: String(err).slice(0, 300) }));
+  await tickApps(on).catch((err) => log.warn('Apps route: sweep failed', { err: String(err).slice(0, 300) }));
   await tickGateway(on);
 });

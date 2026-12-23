@@ -10,6 +10,11 @@
  *   port        one port per app on this machine's own tailnet name, served
  *               by the host's Tailscale; Tailscale-User-Login, believed only
  *               on the gateway's loopback listener for that port
+ *   apps        a path under NanoClaw's own address, /apps/<name>/ (the web
+ *               chat's /apps/ bridge, WEBCHAT_APP_PATHS=1). Not served by
+ *               this gateway: the bridge signs the person in with NanoClaw
+ *               and hands the app a capability token; `identify` here
+ *               believes nothing (apps/index.ts)
  *
  * A route kind registers here when its module is set up and switched on. With
  * none registered, nothing can be published: `ncl workloads expose` says so.
@@ -21,7 +26,7 @@ import type { IncomingHttpHeaders } from 'http';
 
 import type { AppRoute } from '../routes.js';
 
-export const ROUTE_KINDS = ['tailnet', 'cloudflare', 'port'] as const;
+export const ROUTE_KINDS = ['apps', 'tailnet', 'cloudflare', 'port'] as const;
 export type RouteKind = (typeof ROUTE_KINDS)[number];
 
 export const isRouteKind = (v: unknown): v is RouteKind => ROUTE_KINDS.includes(v as RouteKind);
@@ -69,6 +74,10 @@ export interface PublishingRoute {
   detach?(route: AppRoute): Promise<void>;
   /** Whether the app's edge is up, or what is wrong with it. */
   edgeState?(route: AppRoute): Promise<{ ready: boolean; problem?: string }>;
+  /** The link people open, when it is not https://<hostname>/. */
+  urlFor?(app: string, hostname: string): string;
+  /** Served by its own edge, not by this gateway's Caddy (and needs none of it). */
+  ownEdge?: boolean;
 }
 
 const routes = new Map<RouteKind, PublishingRoute>();

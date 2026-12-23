@@ -84,10 +84,122 @@ describe('startWebchatServer — boot gate', () => {
       expect(csp).toContain("default-src 'self'");
       expect(csp).toContain("script-src 'self'"); // the load-bearing XSS guard
       expect(csp).toContain("object-src 'none'");
+      // No outside host unless WEBCHAT_INTERNET_PROBE=1.
+      expect(csp).not.toMatch(/derp1\.tailscale\.com|gstatic\.com/);
       expect(headers['x-content-type-options']).toBe('nosniff');
       expect(headers['x-frame-options']).toBe('DENY');
     } finally {
       await server.stopWebchatServer(wc);
+    }
+  });
+
+  it('with /apps/ on, the CSP names each NanoClaw file instead of the whole origin', async () => {
+    const http = await import('http');
+    const { server } = await loadServer({
+      WEBCHAT_HOST: '127.0.0.1',
+      WEBCHAT_PORT: '0',
+      WEBCHAT_TOKEN: '',
+      WEBCHAT_APP_PATHS: '1',
+    });
+    const wc = await server.startWebchatServer(noopHooks);
+    try {
+      const addr = wc.http.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      const headers = await new Promise<Record<string, string | string[] | undefined>>((resolve, reject) => {
+        const r = http.request({ host: '127.0.0.1', port, path: '/', method: 'GET' }, (res) => {
+          res.resume();
+          resolve(res.headers);
+        });
+        r.on('error', reject);
+        r.end();
+      });
+      const csp = String(headers['content-security-policy'] ?? '');
+      const host = `127.0.0.1:${port}`;
+      expect(csp).toContain("default-src 'none'");
+      // The load-bearing XSS guard: NanoClaw's own files only, never 'self'
+      // (published apps share this origin under /apps/).
+      expect(csp).toContain(`script-src ${host}/app.js `);
+      expect(csp).not.toMatch(/(script|style|connect|worker)-src[^;]*'self'/);
+      expect(csp).not.toMatch(/\/apps\//);
+      expect(csp).toContain(`connect-src ${host}/api/ ${host}/ws `);
+      // The chat socket: a scheme-less source does not match ws:/wss:.
+      expect(csp).toContain(`ws://${host}/ws wss://${host}/ws;`);
+      expect(csp).toContain("object-src 'none'");
+      expect(csp).toContain("frame-ancestors 'none'");
+      expect(csp).toContain(`frame-src ${host}/api/files/;`);
+      // No outside host unless WEBCHAT_INTERNET_PROBE=1.
+      expect(csp).not.toMatch(/derp1\.tailscale\.com|gstatic\.com/);
+      expect(csp).toContain(`img-src ${host}/api/ ${host}/logo-light.svg `);
+      expect(csp).not.toMatch(/img-src[^;]*'self'/);
+      expect(headers['x-content-type-options']).toBe('nosniff');
+      expect(headers['x-frame-options']).toBe('DENY');
+    } finally {
+      await server.stopWebchatServer(wc);
+    }
+  });
+
+  it('refuses odd path spellings and opaque API reads only while /apps/ is on', async () => {
+    const http = await import('http');
+    const status = (port: number, path: string, headers: Record<string, string> = {}) =>
+      new Promise<number>((resolve, reject) => {
+        const r = http.request({ host: '127.0.0.1', port, path, method: 'GET', headers }, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        });
+        r.on('error', reject);
+        r.end();
+      });
+    for (const on of [false, true]) {
+      const { server } = await loadServer({
+        WEBCHAT_HOST: '127.0.0.1',
+        WEBCHAT_PORT: '0',
+        WEBCHAT_TOKEN: '',
+        WEBCHAT_APP_PATHS: on ? '1' : '',
+      });
+      const wc = await server.startWebchatServer(noopHooks);
+      try {
+        const addr = wc.http.address();
+        const port = typeof addr === 'object' && addr ? addr.port : 0;
+        expect((await status(port, '/%61pp.js')) === 400, `spelling ${on}`).toBe(on);
+        expect((await status(port, '/api/auth/check', { Origin: 'null' })) === 403, `opaque read ${on}`).toBe(on);
+      } finally {
+        await server.stopWebchatServer(wc);
+      }
+    }
+  });
+
+  it('names the outside probe hosts and tells the page only with WEBCHAT_INTERNET_PROBE=1', async () => {
+    const http = await import('http');
+    const get = (port: number, path: string) =>
+      new Promise<{ headers: Record<string, string | string[] | undefined>; body: string }>((resolve, reject) => {
+        const r = http.request({ host: '127.0.0.1', port, path, method: 'GET' }, (res) => {
+          let body = '';
+          res.on('data', (d) => (body += d));
+          res.on('end', () => resolve({ headers: res.headers, body }));
+        });
+        r.on('error', reject);
+        r.end();
+      });
+    for (const on of [false, true]) {
+      const { server } = await loadServer({
+        WEBCHAT_HOST: '127.0.0.1',
+        WEBCHAT_PORT: '0',
+        WEBCHAT_TOKEN: '',
+        WEBCHAT_INTERNET_PROBE: on ? '1' : '',
+      });
+      const wc = await server.startWebchatServer(noopHooks);
+      try {
+        const addr = wc.http.address();
+        const port = typeof addr === 'object' && addr ? addr.port : 0;
+        const page = await get(port, '/');
+        expect(String(page.headers['content-security-policy']).includes('https://www.gstatic.com'), String(on)).toBe(
+          on,
+        );
+        const info = JSON.parse((await get(port, '/api/auth/info')).body) as { internetProbe?: boolean };
+        expect(info.internetProbe === true, String(on)).toBe(on);
+      } finally {
+        await server.stopWebchatServer(wc);
+      }
     }
   });
 

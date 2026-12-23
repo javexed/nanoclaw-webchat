@@ -57,6 +57,30 @@ export async function checkSessionExpired(): Promise<boolean> {
   return true;
 }
 
+/** The platform's stored id token has lapsed and could not be renewed: only its sign-in renews it. */
+let tokenStale = false;
+
+/**
+ * The server refused us with `X-Webchat-Auth-Hint: token-stale`: the front
+ * door's stored id token has expired, and the server no longer falls back to
+ * its unsigned headers. Try one forced /.auth/refresh; if the server still
+ * refuses, the banner offers the front door's sign-in (silent while its
+ * session lasts). Returns true when the banner has taken over.
+ */
+export async function settleStaleToken(): Promise<boolean> {
+  if (shown) return true;
+  await refreshPlatformToken(true);
+  try {
+    const res = await fetch('/api/auth/check', { redirect: 'manual', cache: 'no-store', credentials: 'same-origin' });
+    if (res.ok || res.headers.get('x-webchat-auth-hint') !== 'token-stale') return false;
+  } catch {
+    return false;
+  }
+  tokenStale = true;
+  showSignInAgain();
+  return true;
+}
+
 /**
  * When the stored time of the last automatic sign-in is junk (a hand-edited or
  * truncated value), Number() gives NaN, and `now - NaN > limit` is false for
@@ -106,6 +130,11 @@ function signInAgain(): void {
     sessionStorage.setItem(AUTO_KEY, String(Date.now()));
   } catch {
     /* fine: the throttle just does not survive */
+  }
+  if (tokenStale) {
+    // EasyAuth's own sign-in: it issues a fresh id token and comes back here.
+    location.assign(`/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(location.pathname + location.search)}`);
+    return;
   }
   location.reload();
 }

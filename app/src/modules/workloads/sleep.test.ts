@@ -15,6 +15,7 @@ const rows = vi.hoisted(() => ({
 }));
 vi.mock('./store.js', async (orig) => ({
   ...(await orig<typeof import('./store.js')>()),
+  quotaFor: async () => ({ memoryMb: 1 << 20, cpus: 1000, diskGb: 1000 }),
   listWorkloads: async () => [...rows.byId.values()],
   getWorkload: async (id: string) => rows.byId.get(id) ?? null,
   updateWorkload: async (id: string, patch: Partial<Workload>) => {
@@ -25,6 +26,7 @@ vi.mock('./store.js', async (orig) => ({
 }));
 vi.mock('./docker.js', async (orig) => ({
   ...(await orig<typeof import('./docker.js')>()),
+  sliceStatus: async () => ({ ok: true, memoryMaxMb: 1 << 20 }),
   compose: async (_w: Workload, args: string[]) => {
     rows.composeCalls.push(args);
     await new Promise((r) => setTimeout(r, 5));
@@ -45,7 +47,10 @@ const {
   registerDeployBusy,
   sleepDue,
   sleepSweep,
+  wakeFailure,
+  wakeFailureKind,
   wakeOnUse,
+  wakeProgress,
   wakeWorkload,
   WAKE_RETRY_MS,
 } = await import('./sleep.js');
@@ -149,6 +154,31 @@ describe('sleep and wake', () => {
     expect(rows.composeCalls).toHaveLength(starts);
     rows.failStart = false;
     expect(await wakeOnUse('a', Date.now() + WAKE_RETRY_MS + 1)).toBe('starting');
+  });
+
+  it('reports how far a wake is: starting services, then waiting for the app', async () => {
+    rows.byId.set('a', wl('a', { state: 'stopped', asleepAt: NOW }));
+    expect(wakeProgress('a')).toBeNull();
+    const p = wakeWorkload('a');
+    await new Promise((r) => setTimeout(r, 1));
+    expect(wakeProgress('a')?.stage).toBe('services');
+    await p;
+    const after = wakeProgress('a');
+    expect(after?.stage).toBe('app');
+    expect(after!.since).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('keeps why a wake failed, in a few kinds', async () => {
+    expect(wakeFailureKind('not enough workload memory to start x: 0 MB free, needs 512 MB')).toBe('room');
+    expect(wakeFailureKind("not enough of this agent's workload quota to start x")).toBe('room');
+    expect(wakeFailureKind('docker compose timed out after 300000 ms')).toBe('slow');
+    expect(wakeFailureKind('no space left on device')).toBe('error');
+    rows.byId.set('a', wl('a', { state: 'stopped', asleepAt: NOW }));
+    rows.failStart = true;
+    await wakeWorkload('a');
+    expect(wakeFailure('a')).toBe('error');
+    expect(wakeProgress('a')).toBeNull();
+    rows.failStart = false;
   });
 
   it('a running stack is just counted', async () => {

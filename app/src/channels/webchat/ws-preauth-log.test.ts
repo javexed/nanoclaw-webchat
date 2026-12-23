@@ -11,7 +11,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const warn = vi.hoisted(() => vi.fn());
 vi.mock('../../log.js', () => ({ log: { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
-vi.mock('./request-guard.js', () => ({ originAllowed: () => false, hostAllowed: async () => true }));
+vi.mock('./request-guard.js', () => ({
+  originAllowed: () => false,
+  hostAllowed: async () => true,
+  nonCanonicalPath: () => false,
+  redactAppToken: (p: string) => p,
+}));
 
 import { __resetPreAuthLogForTest, clipHeader, logPreAuth, setupWebSocket } from './ws.js';
 

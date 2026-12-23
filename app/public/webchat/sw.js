@@ -179,6 +179,12 @@ self.addEventListener('fetch', (e) => {
 
   // The sign-in front door's own endpoints (EasyAuth's /.auth/login, /.auth/refresh, …): never ours to answer.
   if (url.pathname.startsWith('/.auth/')) return;
+  // The reachability probe (ws.ts probeServer) must see a real network failure, never offlineResponse()'s 503.
+  if (url.pathname === '/health') return;
+  // Published apps (/apps/<name>/…) and the page that opens them (/app-open/<name>/)
+  // are not webchat's: never cache or answer them. A page load re-fetched here
+  // reaches the server as a fetch, which /app-open/ refuses.
+  if (url.pathname.startsWith('/apps/') || url.pathname.startsWith('/app-open/')) return;
 
   if (e.request.mode === 'navigate') {
     e.respondWith(navigate(e.request, ASSETS.includes(url.pathname) ? url.pathname : null));

@@ -21,7 +21,12 @@ import { runMigrations } from '../../db/migrations/index.js';
 const access = vi.hoisted(() => ({ allowed: true, admin: false, checks: 0 }));
 const interrupts = vi.hoisted(() => ({ lookups: 0 }));
 
-vi.mock('./request-guard.js', () => ({ originAllowed: () => true, hostAllowed: async () => true }));
+vi.mock('./request-guard.js', () => ({
+  originAllowed: () => true,
+  hostAllowed: async () => true,
+  nonCanonicalPath: () => false,
+  redactAppToken: (p: string) => p,
+}));
 vi.mock('./access.js', async (orig) => ({
   ...(await orig<typeof import('./access.js')>()),
   canAccessRoom: async () => {

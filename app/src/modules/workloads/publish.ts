@@ -9,18 +9,13 @@
  * be exposed until an owner turns a route on.
  */
 import { quoteForCard } from '../../card-text.js';
+import { appsNameRefusal, handMadeRoutesOf } from './apps/index.js';
 import { registerApprovalResolvedHandler } from '../approvals/primitive.js';
 import { normalizeEmail } from './gateway/access.js';
 import { validAddress, validTarget } from './gateway/caddy.js';
 import { gatewayState, syncGateway } from './gateway/index.js';
 import { isLive } from './gateway/live.js';
-import {
-  enabledRoutes,
-  isRouteKind,
-  publishingRoute,
-  ROUTE_KIND_WORDS,
-  type PublishingRoute,
-} from './gateway/publishing.js';
+import { enabledRoutes, isRouteKind, publishingRoute, type PublishingRoute } from './gateway/publishing.js';
 import {
   claimTicket,
   DEFAULT_WHO,
@@ -109,24 +104,43 @@ export interface ExposePlan extends AccessPlan {
   target: string;
 }
 
-/** How Admin → Publishing names a route kind, for "an owner can turn on …". */
-const ROUTE_SWITCH: Record<string, string> = { tailnet: 'Tailnet', cloudflare: 'Cloudflare', port: 'Tailnet ports' };
+/** How an owner turns a route kind on, for "an owner can turn on …". */
+const ROUTE_SWITCH: Record<string, string> = {
+  tailnet: 'Tailnet',
+  cloudflare: 'Cloudflare',
+  port: 'Tailnet ports',
+};
+const NONE_ON = 'no publishing route is on on this host: an owner can turn one on in Admin → Publishing';
 
-/** The publishing route to use: the one asked for, or the only one that is on. Refused while it is off. */
-export async function pickRoute(asked?: string): Promise<PublishingRoute> {
-  if (asked !== undefined && !isRouteKind(asked)) throw new Error(`--route must be ${ROUTE_KIND_WORDS}`);
+/**
+ * The publishing route to use: the one asked for, else the one the app
+ * (`app`: its name) is already on, else /apps/ when it is on, else the only
+ * one that is on. Refused while it is off. Refusals name only the routes that
+ * are on.
+ */
+export async function pickRoute(asked?: string, app?: string): Promise<PublishingRoute> {
   const on = await enabledRoutes();
+  const onWords = on.map((r) => r.kind).join(' or ');
+  if (asked !== undefined && !isRouteKind(asked))
+    throw new Error(on.length ? `--route must be ${onWords} (or leave it out)` : NONE_ON);
   if (asked && !on.some((r) => r.kind === asked))
     throw new Error(
-      `the ${asked} route is not on on this host: an owner can turn on ${ROUTE_SWITCH[asked]} in Admin → Publishing`,
+      asked === 'apps'
+        ? 'the apps route is not on on this host: an owner can turn it on (WEBCHAT_APP_PATHS=1)'
+        : `the ${asked} route is not on on this host: an owner can turn on ${ROUTE_SWITCH[asked]} in Admin → Publishing`,
     );
-  if (!on.length)
-    throw new Error('no publishing route is on on this host: an owner can turn one on in Admin → Publishing');
-  const g = gatewayState();
-  if (!g.ok) throw new Error(`publishing is not available: ${g.reason}`);
-  if (asked) return on.find((r) => r.kind === asked)!;
-  if (on.length === 1) return on[0];
-  throw new Error(`--route is required: ${on.map((r) => r.kind).join(' or ')}`);
+  if (!on.length) throw new Error(NONE_ON);
+  // Published already: asking again must not move it to another address.
+  const now = asked || !app ? undefined : (await findRouteByApp(app))?.kind;
+  const kept = on.find((r) => r.kind === (asked ?? now));
+  const route = kept ?? on.find((r) => r.kind === 'apps') ?? on[0];
+  if (!kept && on.length > 1 && route.kind !== 'apps') throw new Error(`--route is required: ${onWords}`);
+  // /apps/ is served by the web chat's bridge; the others by the app gateway.
+  if (!route.ownEdge) {
+    const g = gatewayState();
+    if (!g.ok) throw new Error(`publishing is not available: ${g.reason}`);
+  }
+  return route;
 }
 
 /**
@@ -144,11 +158,16 @@ export async function planAccess(
   const existing = await findRouteByApp(app);
   if (existing && existing.workloadId !== workloadId)
     throw new Error(`the app name ${app} is taken: pick another with --app`);
+  if (route.kind === 'apps') {
+    const refusal = await appsNameRefusal(app, workloadId ? await getWorkload(workloadId) : null);
+    if (refusal) throw new Error(refusal);
+  }
   const whoRaw = i.who ?? existing?.who ?? DEFAULT_WHO;
   if (!isWho(whoRaw)) throw new Error(`--who must be one of ${WHO.join(', ')}`);
   let emails: string[] = [];
   if (whoRaw === 'specific') {
-    if (route.kind !== 'cloudflare') throw new Error('--who specific is for the cloudflare route only');
+    if (route.kind !== 'cloudflare' && route.kind !== 'apps')
+      throw new Error('--who specific is not available on this route');
     emails = i.emails !== undefined ? parseEmails(i.emails) : (existing?.emails ?? []);
     if (!emails.length) throw new Error('--who specific needs --emails: the people who may open it');
   } else if (i.emails !== undefined && i.emails.trim()) {
@@ -168,7 +187,7 @@ export async function planAccess(
 
 /** Everything that can be refused before an owner sees a card; re-run right before the change. */
 export async function planExpose(agentGroupId: string, i: ExposeInput): Promise<ExposePlan> {
-  const route = await pickRoute(i.route);
+  const route = await pickRoute(i.route, i.app || i.name);
   const w = await findWorkload(agentGroupId, i.name);
   if (!w) throw new Error(`you have no workload named "${i.name}"`);
   const addr = w.addresses[i.service];
@@ -225,16 +244,21 @@ export function whoText(p: { who: Who; emails: string[] }): string {
     : WHO_WORDS[p.who];
 }
 
+/** The link people open an app at, on its route. */
+export const urlOf = (route: PublishingRoute, app: string, hostname: string): string =>
+  route.urlFor ? route.urlFor(app, hostname) : `https://${hostname}/`;
+
 /** The lines a card shows for a publish: address, what it serves, who can open it (and who could before). */
 export function accessCardLines(p: AccessPlan, serves: string): string[] {
   const was = p.existing
     ? `${p.existing.who === 'specific' ? `${p.existing.emails.length} named` : WHO_WORDS[p.existing.who]}${p.existing.kind !== p.route.kind ? `, on ${p.existing.kind}` : ''}`
     : '';
   return [
-    `Address: https://${p.hostname}/`,
+    `Address: ${urlOf(p.route, p.app, p.hostname)}`,
     `Serves: ${serves}`,
     `Who can open: ${whoText(p)}${p.existing ? ` (was: ${was})` : ''}`,
     ...(p.who === 'specific' ? [`People: ${p.emails.map((e) => quoteForCard(e)).join(', ')}`] : []),
+    'To change who can open it: approve, then Agent → Apps.',
   ];
 }
 
@@ -308,8 +332,12 @@ export async function routeView(r: AppRoute): Promise<Record<string, unknown>> {
   const kind = publishingRoute(r.kind);
   const on = kind ? await kind.enabled().catch(() => false) : false;
   const hostname = on && kind ? await kind.hostnameFor(r.app).catch(() => null) : null;
-  const live = await isLive(r);
-  const g = gatewayState();
+  const own = !!kind?.ownEdge;
+  // A sleeping stack counts: its first request wakes it.
+  const running = !!w && (w.state === 'running' || (w.state === 'stopped' && w.asleepAt !== null));
+  // /apps/ is served by the web chat's bridge: live when on, running and routed.
+  const live = own ? on && running : await isLive(r);
+  const g = own ? { ok: true } : gatewayState();
   const edge = live && kind?.edgeState ? await kind.edgeState(r).catch(() => ({ ready: false })) : { ready: true };
   const problem = 'problem' in edge ? edge.problem : undefined;
   return {
@@ -320,12 +348,12 @@ export async function routeView(r: AppRoute): Promise<Record<string, unknown>> {
     route: r.kind,
     who: r.who,
     ...(r.who === 'specific' ? { emails: r.emails } : {}),
-    url: live && edge.ready && hostname && g.ok ? `https://${hostname}/` : null,
+    url: live && edge.ready && hostname && g.ok && kind ? urlOf(kind, r.app, hostname) : null,
     state: !g.ok
       ? 'gateway off'
       : !on
         ? 'route off'
-        : !w || w.state !== 'running'
+        : !w || (own ? !running : w.state !== 'running')
           ? 'workload not running'
           : live
             ? edge.ready
@@ -340,6 +368,8 @@ export async function routeView(r: AppRoute): Promise<Record<string, unknown>> {
 export async function routesOf(agentGroupId: string): Promise<Array<Record<string, unknown>>> {
   const out: Array<Record<string, unknown>> = [];
   for (const r of await listRoutes({ agentGroupId })) out.push(await routeView(r));
+  // /apps/ routes an owner made by hand for these workloads.
+  for (const h of await handMadeRoutesOf(agentGroupId)) if (!out.some((o) => o.app === h.app)) out.push(h);
   return out;
 }
 
@@ -349,7 +379,10 @@ export async function routesOf(agentGroupId: string): Promise<Array<Record<strin
  * private service addresses.
  */
 export async function openLine(w: Workload): Promise<string> {
-  const views = await Promise.all((await listRoutes({ workloadId: w.id })).map(routeView));
+  const views = [
+    ...(await Promise.all((await listRoutes({ workloadId: w.id })).map(routeView))),
+    ...(await handMadeRoutesOf(w.agentGroupId)).filter((h) => h.workload === w.name),
+  ];
   const live = views.filter((v) => v.url);
   if (live.length)
     return `People open it at: ${live.map((v) => `${String(v.url)} (${WHO_WORDS[v.who as Who] ?? String(v.who)})`).join('; ')}`;

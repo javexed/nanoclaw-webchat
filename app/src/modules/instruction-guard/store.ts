@@ -357,7 +357,19 @@ export function comparableSettings(content: string | null): string | null {
   return canonicalJson(settings);
 }
 
+/**
+ * Nested instruction files compare by the texts they hold, not where: a copy
+ * of approved text in another folder (a repo's own CLAUDE.md in a new
+ * checkout) is no change; new text, or the last copy of an approved one
+ * gone, is. Keep in step with nestedTexts in the agent-runner's guard.
+ */
+export function nestedTexts(content: string | null): string {
+  const tree = decodeTree(content);
+  return tree === null ? `malformed:${content}` : JSON.stringify([...new Set(Object.values(tree))].sort());
+}
+
 function comparable(file: GuardedFile, content: string | null): string | null {
+  if (file.kind === 'nested') return nestedTexts(content);
   return file.settings === 'claude' ? comparableSettings(content) : content;
 }
 
@@ -738,11 +750,118 @@ const NESTED_NAMES = new Set(['CLAUDE.md', 'CLAUDE.local.md']);
 const NESTED_SKIP = new Set(['node_modules', '.git']);
 const NESTED_MAX_DEPTH = 16;
 
-/** Walk the nested instruction files below `dir`: each one's parent directory and name. */
-function walkNested(
-  dir: AnchoredDir,
-  visit: (parent: AnchoredDir, rel: string, name: string, st: fs.Stats) => string | null,
-): string | null {
+type NestedVisit = (parent: AnchoredDir, rel: string, name: string, st: fs.Stats) => string | null;
+
+/**
+ * Nested instruction paths found by an asynchronous walk just before a check
+ * (prefetchNestedInstructions), keyed by the folder walked. A project of
+ * millions of files took the synchronous walk seconds, during which the host
+ * answered nothing; with a list, the check only opens the files on it.
+ */
+type NestedList = { at: number; rels: string[] };
+const nestedLists = new Map<string, NestedList>();
+const NESTED_LIST_MS = 60_000;
+/** Entries the asynchronous walk reads before it lets the host do other work. */
+const NESTED_YIELD_EVERY = 500;
+const listKey = (root: string, file: GuardedFile): string => `${file.id}\0${root}`;
+function freshList(root: string, file: GuardedFile): string[] | undefined {
+  const hit = nestedLists.get(listKey(root, file));
+  return hit && Date.now() - hit.at < NESTED_LIST_MS ? hit.rels : undefined;
+}
+
+/** The nested instruction entries below `dir` (any type but a folder), yielding to the event loop as it goes. */
+async function listNestedAsync(dir: AnchoredDir): Promise<string[]> {
+  const rels: string[] = [];
+  let seen = 0;
+  const walk = async (d: AnchoredDir, rel: string, depth: number): Promise<void> => {
+    for (const entry of d.entries().sort()) {
+      if (++seen % NESTED_YIELD_EVERY === 0) await new Promise((r) => setImmediate(r));
+      if (NESTED_SKIP.has(entry) || (depth === 0 && entry === '.claude')) continue;
+      const st = lstatOrNull(d, entry);
+      if (!st) continue;
+      const relPath = rel ? `${rel}/${entry}` : entry;
+      if (depth > 0 && NESTED_NAMES.has(entry) && !st.isDirectory()) {
+        rels.push(relPath);
+        continue;
+      }
+      if (!st.isDirectory() || depth + 1 >= NESTED_MAX_DEPTH) continue;
+      const sub = d.openDir(entry);
+      if (!sub) continue;
+      try {
+        await walk(sub, relPath, depth + 1);
+      } finally {
+        sub.close();
+      }
+    }
+  };
+  await walk(dir, '', 0);
+  return rels;
+}
+
+/**
+ * Walk the nested instruction files of the group folders this group's checks
+ * read, without holding the host: the checks that follow within
+ * NESTED_LIST_MS open only the files found. Never throws (a check without a
+ * list walks itself). Returns what forgets these lists once the check is over,
+ * so a later check walks again; a list another spawn made meanwhile stays.
+ */
+export async function prefetchNestedInstructions(group: GroupRef): Promise<() => void> {
+  const made: Array<[string, NestedList]> = [];
+  for (const file of GUARDED_FILES) {
+    if (file.kind !== 'nested') continue;
+    const root = rootOf(group, file);
+    if (!root) continue;
+    try {
+      const { dir } = openParent(root, file.segments, false);
+      if (!dir) continue;
+      try {
+        const list = { at: Date.now(), rels: await listNestedAsync(dir) };
+        nestedLists.set(listKey(root, file), list);
+        made.push([listKey(root, file), list]);
+      } finally {
+        dir.close();
+      }
+    } catch (err) {
+      log.warn('Instruction guard: could not list nested instruction files ahead', { agentGroupId: group.id, err });
+    }
+  }
+  return () => {
+    for (const [key, list] of made) if (nestedLists.get(key) === list) nestedLists.delete(key);
+  };
+}
+
+/** Visit the listed nested files (a list from listNestedAsync), opening each one's folders without following links. */
+function walkListed(dir: AnchoredDir, rels: readonly string[], visit: NestedVisit): string | null {
+  for (const rel of [...rels].sort()) {
+    const parts = rel.split('/');
+    const name = parts.pop()!;
+    let d: AnchoredDir | null = null;
+    try {
+      let reached = true;
+      for (const part of parts) {
+        const next: AnchoredDir | null = (d ?? dir).openDir(part);
+        d?.close();
+        d = next;
+        if (!d) {
+          reached = false;
+          break;
+        }
+      }
+      if (!reached || !d) continue;
+      const st = lstatOrNull(d, name);
+      if (!st || st.isDirectory()) continue;
+      const refused = visit(d, rel, name, st);
+      if (refused) return refused;
+    } finally {
+      d?.close();
+    }
+  }
+  return null;
+}
+
+/** Walk the nested instruction files below `dir`: each one's parent directory and name. With `rels`, only those. */
+function walkNested(dir: AnchoredDir, visit: NestedVisit, rels?: readonly string[]): string | null {
+  if (rels) return walkListed(dir, rels, visit);
   const walk = (d: AnchoredDir, rel: string, depth: number): string | null => {
     for (const entry of d.entries().sort()) {
       if (NESTED_SKIP.has(entry) || (depth === 0 && entry === '.claude')) continue;
@@ -770,22 +889,57 @@ function walkNested(
   return walk(dir, '', 0);
 }
 
-function observeNested(dir: AnchoredDir): Observed {
+interface NestedCopy {
+  rel: string;
+  text: string;
+}
+
+/**
+ * Record the copies too while the record stays within what one may hold; the
+ * rest are left out, so many copies of a large file can't grow it without
+ * end. Nothing is lost: nested files compare by their texts (nestedTexts),
+ * and putNested leaves a copy of a recorded text where it is. Keep in step
+ * with keepCopies in the agent-runner's guard.
+ */
+function keepCopies(files: Record<string, string>, copies: readonly NestedCopy[], bytes: number): void {
+  let count = Object.keys(files).length;
+  let total = bytes;
+  for (const { rel, text } of copies) {
+    total += Buffer.byteLength(text) + rel.length;
+    if (++count > MAX_TREE_FILES || total > MAX_HELD_BYTES) return;
+    files[rel] = text;
+  }
+}
+
+function observeNested(dir: AnchoredDir, rels?: readonly string[]): Observed {
   const files: Record<string, string> = {};
+  const distinct = new Set<string>();
+  const copies: NestedCopy[] = [];
   let bytes = 0;
   try {
-    const refused = walkNested(dir, (parent, rel, name, st) => {
-      if (!st.isFile()) return `\`${rel}\` was ${describe(st)}`;
-      const buf = parent.readFile(name);
-      bytes += buf.length;
-      if (bytes > MAX_HELD_BYTES) return `they were too large to hold (over ${MAX_HELD_BYTES} bytes)`;
-      files[rel] = buf.toString('utf-8');
-      return null;
-    });
+    const refused = walkNested(
+      dir,
+      (parent, rel, name, st) => {
+        if (!st.isFile()) return `\`${rel}\` was ${describe(st)}`;
+        const text = parent.readFile(name).toString('utf-8');
+        // Copies of one text (a repo's CLAUDE.md in each checkout) are no size problem of their own: see keepCopies.
+        if (distinct.has(text)) {
+          copies.push({ rel, text });
+          return null;
+        }
+        distinct.add(text);
+        files[rel] = text;
+        bytes += Buffer.byteLength(text);
+        if (bytes > MAX_HELD_BYTES) return `they were too large to hold (over ${MAX_HELD_BYTES} bytes)`;
+        return null;
+      },
+      rels,
+    );
     if (refused) return { kind: 'foreign', detail: refused };
   } catch {
     return { kind: 'foreign', detail: 'a folder changed shape while being read' };
   }
+  keepCopies(files, copies, bytes);
   return { kind: 'content', content: encodeTree(files) };
 }
 
@@ -794,12 +948,20 @@ function observeNested(dir: AnchoredDir): Observed {
  * regular file) is removed, each in it is written. Nothing else in the folder
  * is touched.
  */
-function putNested(dir: AnchoredDir, files: Record<string, string>): void {
+function putNested(dir: AnchoredDir, files: Record<string, string>, rels?: readonly string[]): void {
   const stale: Array<{ rel: string; name: string }> = [];
-  walkNested(dir, (_parent, rel, name, st) => {
-    if (!st.isFile() || !(rel in files)) stale.push({ rel, name });
-    return null;
-  });
+  const texts = new Set(Object.values(files));
+  walkNested(
+    dir,
+    (parent, rel, name, st) => {
+      if (st.isFile() && rel in files) return null;
+      // A copy of approved text stays wherever it is (see nestedTexts).
+      if (st.isFile() && texts.has(parent.readFile(name).toString('utf-8'))) return null;
+      stale.push({ rel, name });
+      return null;
+    },
+    rels,
+  );
   // The parent of `rel` (which always has one: nested files are never at the
   // top). Null when a folder on the way is missing, or is not a real folder —
   // that file is then not reachable through the project and is left alone.
@@ -845,8 +1007,8 @@ function putNested(dir: AnchoredDir, files: Record<string, string>): void {
   }
 }
 
-function observe(file: GuardedFile, dir: AnchoredDir): Observed {
-  if (file.kind === 'nested') return observeNested(dir);
+function observe(file: GuardedFile, dir: AnchoredDir, rels?: readonly string[]): Observed {
+  if (file.kind === 'nested') return observeNested(dir, rels);
   return file.kind === 'tree' ? observeTree(dir, file.name) : observeFile(dir, file.name);
 }
 
@@ -898,7 +1060,7 @@ export function putContent(group: GroupRef, file: GuardedFile, content: string |
   }
   try {
     if (file.kind === 'nested') {
-      putNested(dir, tree!);
+      putNested(dir, tree!, freshList(root, file));
       return;
     }
     const st = lstatOrNull(dir, file.name);
@@ -1022,7 +1184,7 @@ function checkOne(
   let seen: Observed = { kind: 'content', content: null };
   if (dir) {
     try {
-      seen = observe(file, dir);
+      seen = observe(file, dir, file.kind === 'nested' ? freshList(root, file) : undefined);
     } finally {
       dir.close();
     }

@@ -52,7 +52,13 @@ describe('what Compose is given', () => {
         },
         '/data/workloads-docker',
       ),
-    ).toEqual({ PATH: '/bin', HOME: '/h', DOCKER_HOST: 'unix:///x', DOCKER_CONFIG: '/data/workloads-docker' });
+    ).toEqual({
+      PATH: '/bin',
+      HOME: '/h',
+      DOCKER_HOST: 'unix:///x',
+      DOCKER_CONFIG: '/data/workloads-docker',
+      BUILDX_GIT_INFO: 'false',
+    });
   });
 
   it('knows agent containers by NanoClaw’s name, not by label', () => {
@@ -67,7 +73,21 @@ describe('what Compose is given', () => {
     expect(a).not.toBe(b);
     expect(groupKey('ag-1111-abcdefgh')).toMatch(/^[a-f0-9]{12}$/);
     expect(a).toMatch(/^nc-[a-z0-9]+-[a-f0-9]{12}-notes$/);
-    expect(builtImageName({ agentGroupId: 'ag-1', name: 'notes' }, 'api')).toMatch(/-notes-api:built$/);
+    expect(builtImageName({ agentGroupId: 'ag-1', name: 'notes' }, 'api')).toMatch(/-notes-api-[a-f0-9]{10}:built$/);
+  });
+
+  it('never gives two of one agent’s built services the same image name', () => {
+    const a = builtImageName({ agentGroupId: 'ag-1', name: 'a' }, 'b-c');
+    const ab = builtImageName({ agentGroupId: 'ag-1', name: 'a-b' }, 'c');
+    expect(a).not.toBe(ab);
+    // Still one a worker accepts for the stack (worker-main.ts STACK_IMAGE, under the project's name).
+    for (const [img, name] of [
+      [a, 'a'],
+      [ab, 'a-b'],
+    ] as const) {
+      expect(img).toMatch(/^nc-[a-z0-9_.-]{1,160}:built$/);
+      expect(img.startsWith(`${projectName({ agentGroupId: 'ag-1', name })}-`)).toBe(true);
+    }
   });
 
   it('names workload bridges so one host rule covers them, within Linux’s 15 characters', () => {

@@ -79,6 +79,8 @@ describe('row controls', () => {
     expect(whoOptions('off')).toEqual([]);
     expect(whoOptions('tailnet').map((o) => o.label)).toEqual(['Only me', 'Agent members', 'Anyone signed in']);
     expect(whoOptions('cloudflare').map((o) => o.value)).toContain('specific');
+    expect(whoOptions('apps').map((o) => o.value)).toContain('specific');
+    expect(routeOptions(['apps'], 'off').map((o) => o.label)).toEqual(['Off', '/apps/']);
   });
 
   it('a new app opens to Agent members; a route change keeps the rule where it can, else Only me', () => {

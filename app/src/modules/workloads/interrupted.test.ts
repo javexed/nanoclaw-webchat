@@ -62,6 +62,28 @@ describe('settleInterrupted', () => {
     });
   });
 
+  it('counts a service that did its job and ended well, but never a stack with nothing running', async () => {
+    const seen = async (web: { state: string; exitCode?: number }, exitCode: number) => {
+      const update = vi.fn(async (_id: string, _p: { state: string }) => ({}));
+      await settleInterrupted({
+        list: async () => [wl({})],
+        states: async () => [
+          { service: 'web', ...web },
+          { service: 'db', state: 'exited', exitCode },
+        ],
+        written: () => true,
+        update: update as never,
+        tell: async () => undefined,
+        linked: () => true,
+        now: 120_000,
+      });
+      return update.mock.calls[0]![1].state;
+    };
+    expect(await seen({ state: 'running' }, 0)).toBe('running');
+    expect(await seen({ state: 'running' }, 1)).toBe('failed');
+    expect(await seen({ state: 'exited', exitCode: 0 }, 0)).toBe('failed');
+  });
+
   it('marks it failed when nothing runs, and waits for a worker link and a minute’s grace', async () => {
     const update = vi.fn(async () => ({}));
     const base = {

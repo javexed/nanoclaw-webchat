@@ -463,7 +463,7 @@ export function checkStack(text: string, groupDir: string, quota: Quota, opts: C
   if (total.cpus > quota.cpus) errors.push(`the stack asks for ${total.cpus} CPUs; your quota has ${quota.cpus} left`);
   if (total.memoryMb > quota.memoryMb || total.cpus > quota.cpus)
     errors.push(
-      `to fit: give services smaller limits (deploy.resources.limits, e.g. cpus: "0.25", memory: 256M; the default is ${DEFAULT_CPUS} CPU / ${DEFAULT_MEMORY_MB} MB each), or delete a stack you no longer need (\`ncl workloads list\` shows what holds your quota; stopped stacks still count)`,
+      `to fit: give services smaller limits (deploy.resources.limits, e.g. cpus: "0.25", memory: 256M; the default is ${DEFAULT_CPUS} CPU / ${DEFAULT_MEMORY_MB} MB each), or stop a stack you do not need now (\`ncl workloads list\` shows what runs; stopped stacks hold nothing)`,
     );
   if (errors.length) return { ok: false, errors };
   return {

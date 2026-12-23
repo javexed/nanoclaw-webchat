@@ -33,6 +33,7 @@ vi.mock('./docker.js', async (orig) => ({
   joinAgentContainers: async () => 0,
   pruneOldImages: async () => undefined,
   refuseReservedImageLabels: async () => undefined,
+  pullHere: async () => undefined,
   sliceStatus: async () => ({ ok: true, memoryMaxMb: 16384 }),
 }));
 
@@ -125,10 +126,11 @@ describe('one card for deploy and publish', () => {
     expect(detail[0]).toBe('Runs:');
     expect(detail.some((l) => l.includes('"nginx:1.27"'))).toBe(true);
     expect(detail).toContain('Size: 1 GB memory, 1 CPU');
-    expect(detail.slice(-3)).toEqual([
+    expect(detail.slice(-4)).toEqual([
       'Address: https://homeboard.tail1.ts.net/',
       'Serves: service "web", port 8080',
       'Who can open: the agent’s members',
+      'To change who can open it: approve, then Agent → Apps.',
     ]);
     const checked = await control.checkWorkload('ag-1', 'homeboard', 'compose.yml');
     expect(c.pin).toEqual({
@@ -159,7 +161,7 @@ describe('one card for deploy and publish', () => {
     expect(err).toMatch(/deploy without --publish/);
     __clearPublishingRoutesForTest();
     await expect(card({ publish: 'cloudflare' })).rejects.toThrow(/turn on Cloudflare in Admin → Publishing/);
-    await expect(card({ publish: 'funnel' })).rejects.toThrow(/--publish must be tailnet, cloudflare or port/);
+    await expect(card({ publish: 'funnel' })).rejects.toThrow(/no publishing route is on/);
   });
 
   it('is refused while the app gateway is off', async () => {
@@ -170,7 +172,7 @@ describe('one card for deploy and publish', () => {
   it('refuses what expose refuses, before a card', async () => {
     await expect(card({ publish: 'tailnet', who: 'anyone' })).rejects.toThrow(/--who must be/);
     await expect(card({ publish: 'tailnet', who: 'specific', emails: 'a@x.example' })).rejects.toThrow(
-      /cloudflare route only/,
+      /not available on this route/,
     );
     await expect(card({ publish: 'tailnet', app: 'nanoclaw-x' })).rejects.toThrow(/--app must be/);
     await expect(card({ publish: 'tailnet', service: 'cache' })).rejects.toThrow(/no service "cache"/);

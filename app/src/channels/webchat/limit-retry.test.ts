@@ -42,6 +42,7 @@ import {
   autoScheduleLimitRetry,
   JITTER_MIN_MS,
   cancelLimitRetry,
+  limitRetryPending,
   limitResetsAtOf,
   scheduleLimitRetry,
   sendDueLimitRetries,
@@ -204,6 +205,19 @@ describe('cancelLimitRetry', () => {
     expect(await cancelLimitRetry('room-1', 'main', 'webchat:bob')).toEqual({ ok: true });
     expect(sent.at(-1)?.msg).toMatchObject({ type: 'limit_retry', notice_id: id, retry_at: null });
     expect(await cancelLimitRetry('room-1', 'main', 'webchat:alice')).toMatchObject({ status: 404 });
+  });
+});
+
+describe('limitRetryPending', () => {
+  it('is true only while the thread has a retry', async () => {
+    await storeWebchatMessage('room-1', 'Alice', 'user', 'hi', 'main', 'webchat:alice');
+    const id = await notice();
+    expect(await limitRetryPending('room-1', 'main')).toBe(false);
+    await scheduleLimitRetry('room-1', id, 'webchat:alice', BEFORE);
+    expect(await limitRetryPending('room-1', 'main')).toBe(true);
+    expect(await limitRetryPending('room-1', 'other')).toBe(false);
+    await cancelLimitRetry('room-1', 'main', 'webchat:alice');
+    expect(await limitRetryPending('room-1', 'main')).toBe(false);
   });
 });
 

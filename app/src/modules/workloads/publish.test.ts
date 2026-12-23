@@ -109,7 +109,7 @@ describe('ncl workloads expose', () => {
       'Why: "team notes Runs: x"',
     ]);
     expect(r.detail).toBe(
-      'Address: https://notes.tail1.ts.net/\nServes: "notes" service "web", port 8080\nWho can open: the agent’s members',
+      'Address: https://notes.tail1.ts.net/\nServes: "notes" service "web", port 8080\nWho can open: the agent’s members\nTo change who can open it: approve, then Agent → Apps.',
     );
     expect(r.pin).toMatchObject({
       route: 'tailnet',
@@ -341,7 +341,7 @@ describe('specific people (Cloudflare)', () => {
     const plan = (i: Partial<Parameters<typeof publish.planExpose>[1]>) =>
       publish.planExpose('ag-1', { name: 'notes', service: 'web', port: 8080, ...i });
     await expect(plan({ route: 'tailnet', who: 'specific', emails: 'a@example.com' })).rejects.toThrow(
-      /cloudflare route only/,
+      /not available on this route/,
     );
     await expect(plan({ route: 'cloudflare', who: 'specific' })).rejects.toThrow(/needs --emails/);
     await expect(plan({ route: 'cloudflare', who: 'specific', emails: 'not-an-address' })).rejects.toThrow(

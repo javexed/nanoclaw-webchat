@@ -3,6 +3,9 @@
  * its deps: the preflight's verdict, expiry, vanished containers, network
  * joins and disk.
  */
+import fs from 'fs';
+import path from 'path';
+
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { closeDb, getDb, initTestDb } from '../../db/connection.js';
@@ -17,6 +20,7 @@ import {
 } from './reconcile.js';
 import { DEFAULT_DAYS, extendWorkload } from './control.js';
 import { __resetDiskForTest } from './disk.js';
+import { workDir } from './docker.js';
 import { claimNetwork, insertWorkload, listWorkloads, setQuota, updateWorkload } from './store.js';
 import { insertRoute, noteRouteOpened } from './routes.js';
 
@@ -40,6 +44,7 @@ const deps: ReconcileDeps = {
   },
   notify: async (g, text) => void log.push(`notify ${g} ${text}`),
   ps: async () => psOut,
+  halt: async (w) => void log.push(`halt ${w.name}`),
   join: async (g, network) => (log.push(`join ${g} ${network}`), 0),
   measure: async (ws) => new Map(ws.map((w) => [w.id, usage])),
   backup: async () => null,
@@ -85,6 +90,61 @@ describe('reconciling workloads', () => {
       'stop ag-1 notes host isolation missing',
       'stop ag-2 shop host isolation missing',
     ]);
+  });
+
+  it('stops the containers of a failed or stopped stack that still run them (it holds no room)', async () => {
+    const made: string[] = [];
+    const deployed = async (name: string, patch: Parameters<typeof updateWorkload>[1]) => {
+      const w = await updateWorkload((await running('ag-1', name)).id, patch);
+      fs.mkdirSync(workDir(w.id), { recursive: true });
+      fs.writeFileSync(path.join(workDir(w.id), 'stack.yml'), 'services: {}\n');
+      made.push(workDir(w.id));
+      return w;
+    };
+    try {
+      await deployed('half', { state: 'failed' });
+      await deployed('stopped', { state: 'stopped' });
+      await deployed('asleep', { state: 'stopped', asleepAt: 1 });
+      await updateWorkload((await running('ag-1', 'early')).id, { state: 'failed' }); // never got a stack file
+      psOut = '{"Service":"web","State":"running"}\n{"Service":"db","State":"exited"}';
+      await reconcileWorkloads(1, deps);
+      expect(log.filter((l) => l.startsWith('halt')).sort()).toEqual(['halt half', 'halt stopped']);
+      // Nothing running: nothing to stop; the rows stay as they are.
+      log = [];
+      __resetWorkloadReconcileForTest();
+      psOut = '{"Service":"web","State":"exited"}';
+      await reconcileWorkloads(1, deps);
+      expect(log.filter((l) => l.startsWith('halt'))).toEqual([]);
+      expect((await listWorkloads()).find((w) => w.name === 'half')?.state).toBe('failed');
+    } finally {
+      for (const d of made) fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('never stops a stack that started since this sweep listed it', async () => {
+    const w = await updateWorkload((await running('ag-1', 'back')).id, { state: 'stopped' });
+    fs.mkdirSync(workDir(w.id), { recursive: true });
+    fs.writeFileSync(path.join(workDir(w.id), 'stack.yml'), 'services: {}\n');
+    try {
+      await reconcileWorkloads(1, {
+        ...deps,
+        ps: async () => {
+          await updateWorkload(w.id, { state: 'running' });
+          return '{"Service":"web","State":"running"}';
+        },
+      });
+      expect(log.filter((l) => l.startsWith('halt'))).toEqual([]);
+    } finally {
+      fs.rmSync(workDir(w.id), { recursive: true, force: true });
+    }
+  });
+
+  it('leaves a stack alone while its Compose project is not known', async () => {
+    const w = await running('ag-1', 'older');
+    await getDb().run('UPDATE workloads SET compose_project = NULL WHERE id = ?', w.id);
+    psOut = '';
+    await reconcileWorkloads(1, deps);
+    expect((await listWorkloads()).find((x) => x.id === w.id)?.state).toBe('running');
   });
 
   it('leaves stacks alone when the preflight merely could not run', async () => {

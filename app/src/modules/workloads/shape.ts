@@ -18,6 +18,7 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
+import { carriedText } from './carried-caps.js';
 import { quoteForCard } from '../../card-text.js';
 import { isPlainFile, readNoFollow } from '../../no-follow-fs.js';
 import { EGRESS_KEY, type CheckedStack } from './policy.js';
@@ -274,12 +275,12 @@ export function approvedEgress(approved: Approved | null): Record<string, string
 }
 
 /** The card's list of services: each in words, marked new or changed against what was approved. */
-export function describeShape(shape: StackShape, approved: Approved | null): string[] {
+export function describeShape(shape: StackShape, approved: Approved | null, carried: string[] = []): string[] {
   const before = approved?.services ?? {};
   const known = approved !== null && Object.keys(before).length > 0;
   const out = Object.entries(shape.services).map(([name, s]) => {
     const mark = !known ? '' : before[name] === undefined ? ' (new)' : before[name].line !== s.line ? ' (changed)' : '';
-    return `• ${name}: ${s.text}${mark}`;
+    return `• ${name}: ${s.text}${carried.includes(name) ? `; ${carriedText()}` : ''}${mark}`;
   });
   for (const name of Object.keys(before)) if (known && !shape.services[name]) out.push(`• ${name}: removed`);
   return out;

@@ -46,14 +46,14 @@ afterEach(async () => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-async function makeModel(kind: WebchatModelKind, id: string): Promise<void> {
+async function makeModel(kind: WebchatModelKind, id: string, credentialRef: string | null = null): Promise<void> {
   await createWebchatModel({
     id,
     name: id,
     kind,
     endpoint: kind === 'anthropic' ? null : 'http://host.docker.internal:4000/v1',
     model_id: 'gemma4:latest',
-    credential_ref: null,
+    credential_ref: credentialRef,
     created_at: Date.now(),
   });
 }
@@ -165,6 +165,25 @@ describe('with OpenCode installed', () => {
     );
     await syncHarnessModel('ag-1');
     expect((await getContainerConfig('ag-1'))?.model).toBe('openai/gemma4:latest');
+  });
+
+  it('keeps an explicit claude pick for a keyed self-hosted model; without one it still goes to OpenCode', async () => {
+    await makeModel('openai-compatible', 'm-key', 'sec-1');
+    await makeModel('ollama', 'm-ol');
+    await assignModelToAgent('ag-1', 'm-key');
+    await syncAgentProviderForAssignedModel('ag-1');
+    expect((await getContainerConfig('ag-1'))?.provider).toBe('opencode'); // the default, unchanged
+
+    await getDb().run(`UPDATE container_configs SET provider = 'claude' WHERE agent_group_id = 'ag-1'`);
+    await syncAgentProviderForAssignedModel('ag-1'); // a restart
+    await syncAgentProviderForAssignedModel('ag-1');
+    expect((await getContainerConfig('ag-1'))?.provider).toBe('claude');
+    expect((await getContainerConfig('ag-1'))?.model).toBeNull();
+
+    // Only where Claude Code can run the model: a local one moves on, as before.
+    await assignModelToAgent('ag-1', 'm-ol');
+    await syncAgentProviderForAssignedModel('ag-1');
+    expect((await getContainerConfig('ag-1'))?.provider).toBe('opencode');
   });
 
   it('clears the model it wrote when the group leaves opencode, never an operator-set one', async () => {

@@ -34,6 +34,18 @@ let limitedUntil = 0;
 /** The latest notice, re-used for a conversation that fails inside the window untold. */
 let lastNotice: LimitNotice | null = null;
 
+const RESEND = "Send that again in a bit and I'll pick it up.";
+
+/**
+ * The notice as `conversation` gets it. Webchat resumes the agent just after a
+ * known reset (rate-limit-resume.ts); no other channel does, so there the
+ * person is asked to resend.
+ */
+function contentFor(conversation: string, notice: LimitNotice): Record<string, unknown> {
+  if (!notice.resetsAt || !conversation.startsWith('webchat:')) return notice.content;
+  return { ...notice.content, text: String(notice.content.text).replace(RESEND, "I'll carry on once it resets.") };
+}
+
 /** The notice for a rate-limit or credit-limit error event. */
 export function limitNotice(classification: 'rate_limit' | 'quota', message: string | undefined): LimitNotice {
   // A rate limit is TRANSIENT (it resets); credit exhaustion is not. Saying
@@ -46,9 +58,9 @@ export function limitNotice(classification: 'rate_limit' | 'quota', message: str
     return { content: { text }, resetsAt: null };
   }
   const resetDetail = /\((?:resets|retry after)[^)]*\)/.exec(message || '')?.[0];
-  const text = `I've hit the API rate limit — it's temporary and resets on its own${resetDetail ? ` ${resetDetail}` : ''}. Send that again in a bit and I'll pick it up.`;
   // The reset as a field too, for a channel that offers to retry then.
   const resetsAt = limitResetsAt(message);
+  const text = `I've hit the API rate limit — it's temporary and resets on its own${resetDetail ? ` ${resetDetail}` : ''}. ${RESEND}`;
   return { content: resetsAt ? { text, [LIMIT_RESETS_AT_FIELD]: resetsAt } : { text }, resetsAt };
 }
 
@@ -66,8 +78,9 @@ function prune(now: number): void {
 }
 
 /**
- * Record a limit hit in `conversation`. True when the notice should be posted;
- * false when this conversation was already told about this window.
+ * Record a limit hit in `conversation`. True when the notice should be posted
+ * (its content is then worded for this conversation); false when this
+ * conversation was already told about this window.
  */
 export function noteLimit(conversation: string, notice: LimitNotice, now = Date.now()): boolean {
   prune(now);
@@ -75,12 +88,13 @@ export function noteLimit(conversation: string, notice: LimitNotice, now = Date.
   const known = Number.isFinite(parsed);
   const resetsAt = known ? parsed : now + UNKNOWN_RESET_MS;
   limitedUntil = Math.max(limitedUntil, resetsAt);
-  lastNotice = notice;
+  lastNotice = { ...notice };
   const prior = told.get(conversation);
   // Told already, and this is the same window: an unknown reset, or one close
   // to the reset it was told. A later window is news.
   if (prior !== undefined && (!known || Math.abs(prior - resetsAt) <= SAME_RESET_MS)) return false;
   told.set(conversation, resetsAt);
+  notice.content = contentFor(conversation, notice);
   return true;
 }
 
@@ -95,7 +109,7 @@ export function limitCoversFailure(conversation: string, now = Date.now()): 'tol
   prune(now);
   if (told.has(conversation)) return 'told';
   told.set(conversation, limitedUntil);
-  return lastNotice;
+  return { ...lastNotice, content: contentFor(conversation, lastNotice) };
 }
 
 /** Forget every recorded limit (tests). */

@@ -70,8 +70,9 @@ import {
   type ExposeInput,
 } from './publish.js';
 import { dayText } from './notify.js';
-import { isRouteKind, ROUTE_KIND_WORDS } from './gateway/publishing.js';
+import { CARRIED_CAPS } from './carried-caps.js';
 import { describeShape, decodeApproved } from './shape.js';
+import { holdsRoom } from './room.js';
 import { deleteSecret, hasSecrets, maskSecrets, secretNames, secretValues, setSecret } from './secrets.js';
 import { sleepAfterH } from './sleep.js';
 import {
@@ -119,7 +120,7 @@ export function cardReason(v: unknown): string {
  * agent's next commands queued behind it. So an agent's redeploy (and an
  * `up` that needs no card) is checked at once, built in the background, and
  * the result sent to the agent as a message. A second one while it builds is
- * refused (control.ts prepareRedeploy). Carried from fix/on-26 ed811f7d.
+ * refused (control.ts prepareRedeploy).
  */
 const backgroundDeploys = new Set<string>();
 async function deployInBackground(ctx: CallerContext, name: string, run: () => Promise<Workload>): Promise<string> {
@@ -151,6 +152,10 @@ const view = (w: Workload, open?: string) => ({
   approved: `${w.approvedMemoryMb} MB / ${w.approvedCpus} CPUs`,
   expires: w.expiresAt ? new Date(w.expiresAt).toISOString().slice(0, 10) : null,
   secrets: secretNames(w.id).map((x) => x.name),
+  // Services that keep the capabilities they ran with before the update (carried-caps.ts).
+  ...(w.carriedCaps?.length
+    ? { capabilities_carried_over: Object.fromEntries(w.carriedCaps.map((n) => [n, CARRIED_CAPS])) }
+    : {}),
   error: w.lastError,
 });
 
@@ -214,7 +219,9 @@ function upPublishInput(args: Record<string, unknown>):
     })
   | null {
   if (args.publish === undefined) return null;
-  const route = str(args.publish, 'publish');
+  // `--publish yes`: the default route (/apps/ when it is on).
+  const asked = String(args.publish).trim().toLowerCase();
+  const route = ['', 'yes', 'true', 'default'].includes(asked) ? undefined : str(args.publish, 'publish');
   return {
     name: str(args.name, 'name'),
     route,
@@ -250,6 +257,14 @@ const GROUP = {
   description: 'Agent group id (host only; inside a container it is always your own).',
 };
 const NAME = { name: 'name', type: 'string' as const, description: 'Workload name.', required: true };
+const PULL = {
+  name: 'pull',
+  type: 'boolean' as const,
+  description: 'Fetch images and build bases from their registries again (default: use the copies already here).',
+  default: false,
+};
+const pullOf = (args: Record<string, unknown>): { pull: boolean } => ({ pull: args.pull === true });
+
 const FILE = {
   name: 'file',
   type: 'string' as const,
@@ -280,15 +295,18 @@ registerResource({
     },
     quota: {
       access: 'open',
-      description: 'Your memory, CPU and disk quota across all your workloads, and what is left.',
+      description: 'Your memory, CPU and disk quota, and what is left. Stopped stacks hold no memory or CPU.',
       args: [GROUP],
       handler: async (args, ctx) => {
         const g = groupOf(args, ctx);
         const q = await quotaFor(g);
-        const used = (await listWorkloads({ agentGroupId: g })).reduce(
-          (a, w) => ({ memoryMb: a.memoryMb + w.approvedMemoryMb, cpus: a.cpus + w.approvedCpus }),
-          { memoryMb: 0, cpus: 0 },
-        );
+        // What holds a share (room.ts): running, deploying or asleep; a stopped stack holds nothing.
+        const used = (await listWorkloads({ agentGroupId: g }))
+          .filter(holdsRoom)
+          .reduce((a, w) => ({ memoryMb: a.memoryMb + w.approvedMemoryMb, cpus: a.cpus + w.approvedCpus }), {
+            memoryMb: 0,
+            cpus: 0,
+          });
         const disk = diskUsed(g);
         return {
           quota: q,
@@ -345,13 +363,13 @@ registerResource({
         {
           name: 'publish',
           type: 'string',
-          description: `Also publish it for people, on this route: ${ROUTE_KIND_WORDS} (one card for both).`,
+          description: 'Also publish it for people (one card for both): `yes` for the default route.',
         },
         {
           name: 'who',
           type: 'string',
           description:
-            'With --publish: who can open it, agent-members (default: everyone who may use this agent), only-me, signed-in, or specific (cloudflare only, with --emails).',
+            'With --publish: leave out (everyone who may use this agent). Only if the person asked: only-me, signed-in, or specific with --emails.',
         },
         {
           name: 'emails',
@@ -373,6 +391,7 @@ registerResource({
           type: 'string',
           description: 'With --publish: the app’s name in its address (default: the workload’s name).',
         },
+        PULL,
         { name: 'approved', type: 'string', description: 'Set by NanoClaw on the approval card; leave out.' },
         { name: 'hostname', type: 'string', description: 'Set by NanoClaw on the approval card; leave out.' },
         { name: 'ticket', type: 'string', description: 'Set by NanoClaw on the approval card; leave out.' },
@@ -387,10 +406,11 @@ registerResource({
             throw new Error(`--${stray.join(', --')} go${stray.length === 1 ? 'es' : ''} with --publish`);
         }
         const g = groupOf(args, ctx);
-        if (pub && !isRouteKind(pub.route)) throw new Error(`--publish must be ${ROUTE_KIND_WORDS}`);
         // The route first: with it off there is nothing to card, and the agent hears how to deploy only.
-        const route = pub ? await pickRoute(pub.route).catch((err: unknown) => Promise.reject(deployOnly(err))) : null;
-        const c = await checkWorkload(g, name, str(args.file, 'file'));
+        const route = pub
+          ? await pickRoute(pub.route, pub.app || name).catch((err: unknown) => Promise.reject(deployOnly(err)))
+          : null;
+        const c = await checkWorkload(g, name, str(args.file, 'file'), null, pullOf(args));
         // Nothing here needs an owner: redeploy now and answer with the result,
         // with no card. redeploy runs its own checks again (shape, size, builds),
         // so this does nothing \`ncl workloads redeploy\` would not. --publish
@@ -398,16 +418,22 @@ registerResource({
         if (!pub && (await withinApproval(g, c))) {
           if (ctx.caller === 'agent')
             return {
-              done: await deployInBackground(ctx, name, await prepareRedeploy(g, name, str(args.file, 'file'))),
+              done: await deployInBackground(
+                ctx,
+                name,
+                await prepareRedeploy(g, name, str(args.file, 'file'), pullOf(args)),
+              ),
             };
-          return { done: { ...view(await redeployWorkload(g, name, str(args.file, 'file'))), redeployed: true } };
+          return {
+            done: { ...view(await redeployWorkload(g, name, str(args.file, 'file'), pullOf(args))), redeployed: true },
+          };
         }
         const size = (mb: number, cpus: number): string => `${gbText(mb)} memory, ${cpus} CPU`;
         const now = size(c.stack.total.memoryMb, c.stack.total.cpus);
         const was = c.existing ? size(c.existing.approvedMemoryMb, c.existing.approvedCpus) : null;
         const runs = [
           'Runs:',
-          ...describeShape(c.shape, decodeApproved(c.existing?.approvedShape ?? null)),
+          ...describeShape(c.shape, decodeApproved(c.existing?.approvedShape ?? null), c.existing?.carriedCaps ?? []),
           `Size: ${was && was !== now ? `${was} → ${now}` : now}`,
           ...(c.existing
             ? []
@@ -454,7 +480,7 @@ registerResource({
           // Planned again BEFORE the deploy: a route switched off, a name taken or a new address since the card
           // refuses the whole of it, and nothing runs.
           const existing = await findWorkload(g, name);
-          await planAccess(await pickRoute(pub.route), name, existing?.id ?? null, pub);
+          await planAccess(await pickRoute(pub.route, pub.app || name), name, existing?.id ?? null, pub);
         }
         const w = await upWorkload(
           g,
@@ -463,6 +489,7 @@ registerResource({
           agent ? `agent:${ctx.agentGroupId}` : 'host',
           // An agent's up only runs from a card, which always pins.
           agent ? String(args.approved ?? '') : (args.approved as string | undefined),
+          pullOf(args),
         );
         // A redeploy that failed leaves the previous version running, with the error: nothing new to publish.
         if (!pub || w.state !== 'running' || w.lastError) return view(w);
@@ -484,12 +511,17 @@ registerResource({
       access: 'open',
       description:
         'Deploy a changed stack within its approved size and images (no approval needed). Builds run in the background; the result comes as a message.',
-      args: [GROUP, NAME, FILE],
+      args: [GROUP, NAME, FILE, PULL],
       handler: async (args, ctx) => {
         const group = groupOf(args, ctx);
         const name = str(args.name, 'name');
-        if (ctx.caller !== 'agent') return view(await redeployWorkload(group, name, str(args.file, 'file')));
-        return await deployInBackground(ctx, name, await prepareRedeploy(group, name, str(args.file, 'file')));
+        if (ctx.caller !== 'agent')
+          return view(await redeployWorkload(group, name, str(args.file, 'file'), pullOf(args)));
+        return await deployInBackground(
+          ctx,
+          name,
+          await prepareRedeploy(group, name, str(args.file, 'file'), pullOf(args)),
+        );
       },
     },
     ps: {
@@ -644,19 +676,19 @@ registerResource({
     expose: {
       access: 'approval',
       description:
-        'Publish a service of a workload for people at its own address, on a publishing route an owner turned on (needs an owner approval). --who: agent-members (default: everyone who may use this agent), only-me or signed-in; on cloudflare also specific, with --emails.',
+        'Publish a service of a workload for people (needs an owner approval; the card shows the address and who can open it, and the owner decides). Leave out --who and --route unless the person asked: do not ask them.',
       args: [
         GROUP,
         NAME,
         { ...SERVICE, required: true },
         { name: 'port', type: 'number', description: 'The port the service listens on.', required: true },
         { name: 'app', type: 'string', description: 'The app’s name in its address (default: the workload’s name).' },
-        { name: 'route', type: 'string', description: `${ROUTE_KIND_WORDS} (default: the one that is on).` },
+        { name: 'route', type: 'string', description: 'Leave out (the default route).' },
         {
           name: 'who',
           type: 'string',
           description:
-            'Who can open it: only-me, agent-members, signed-in, or specific (cloudflare only, with --emails).',
+            'Leave out: everyone who may use this agent. Only if the person asked: only-me, signed-in, or specific with --emails.',
         },
         {
           name: 'emails',

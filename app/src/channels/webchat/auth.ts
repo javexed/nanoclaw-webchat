@@ -335,6 +335,7 @@ export type OidcFailure =
   | 'issuer'
   | 'audience'
   | 'nonce'
+  | 'azp'
   | 'no-identity';
 
 export type OidcResult =
@@ -352,11 +353,36 @@ export async function verifyOidcTokenDetailed(token: string, opts: { nonce?: str
   if (!v.ok) return v;
   const claims = v.claims;
   if (opts.nonce !== undefined && claims.nonce !== opts.nonce) return { ok: false, reason: 'nonce' };
+  // The app the token was issued TO. An id token names this app in `aud`
+  // only; an access token also carries the requesting client (`azp`, or
+  // `appid` in Entra v1). A token another client obtained for this audience
+  // is not a sign-in to this app.
+  if (appPathsOn() && !authorizedParty(claims, cfg.audience)) return { ok: false, reason: 'azp' };
 
   const identity = oidcIdentityClaim(cfg.provider, claims);
   if (!identity) return { ok: false, reason: 'no-identity' };
   const name = typeof claims.name === 'string' && claims.name ? claims.name : identity;
   return { ok: true, identity: { identity, displayName: name } };
+}
+
+/**
+ * `azp` / `appid`, when the token has them, must name this app (the client id,
+ * WEBCHAT_OIDC_AUDIENCE) or one of WEBCHAT_OIDC_ALLOWED_CLIENTS. Pure.
+ */
+export function authorizedParty(
+  claims: Record<string, unknown>,
+  audience: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const allowed = new Set(
+    [audience, ...(env.WEBCHAT_OIDC_ALLOWED_CLIENTS ?? '').split(',')].map((x) => x.trim()).filter(Boolean),
+  );
+  for (const k of ['azp', 'appid']) {
+    const v = claims[k];
+    if (v === undefined) continue;
+    if (typeof v !== 'string' || !allowed.has(v)) return false;
+  }
+  return true;
 }
 
 export type JwtResult = { ok: true; claims: Record<string, unknown> } | Extract<OidcResult, { ok: false }>;
@@ -472,6 +498,8 @@ export interface AuthResult {
 export interface AuthFailure {
   ok: false;
   reason: string;
+  /** A signed token was presented but had expired (see AuthResult.hint). */
+  hint?: 'token-stale';
 }
 
 /**
@@ -635,7 +663,7 @@ async function authenticate(req: IncomingMessage): Promise<AuthResult | AuthFail
     return finalize({ source: 'localhost', userId: 'webchat:local-owner', displayName: localUser });
   }
 
-  return { ok: false, reason: 'Unauthorized' };
+  return { ok: false, reason: 'Unauthorized', ...(hint ? { hint } : {}) };
 }
 
 /** True when the configured network mode requires at least one explicit auth method. */
@@ -888,6 +916,18 @@ export function viaTrustedProxy(req: IncomingMessage): boolean {
 
 /** Emit a startup warning if "auto" proxy mode is on — headers aren't verified. */
 export function warnIfAutoProxyTrust(): void {
+  if (appPathsOn() && unsignedProxyTrust() && proxyCfg().raw) {
+    log.warn(
+      'Webchat: WEBCHAT_TRUSTED_PROXY_UNSIGNED=1 — unsigned identity headers from the trusted proxy are believed. ' +
+        'Never combine this with excluding /apps/* from the front door sign-in (EasyAuth excludedPaths).',
+    );
+  }
+  if (appPathsOn() && !unsignedProxyTrust() && proxyCfg().raw && !oidcCfg().enabled && !cfAccessCfg().enabled)
+    log.warn(
+      'Webchat: with WEBCHAT_APP_PATHS=1 the trusted proxy’s unsigned identity headers are not believed, and no signed ' +
+        'sign-in (OIDC, Cloudflare Access) is set up: people signed in by the proxy are refused. Set one up, or set ' +
+        'WEBCHAT_TRUSTED_PROXY_UNSIGNED=1 if the proxy signs in every path, /apps/* included.',
+    );
   if (proxyCfg().raw !== 'auto') return;
   if (cfAccessCfg().enabled) {
     log.warn(
@@ -985,6 +1025,21 @@ export function isTrustedProxyIp(ip: string, entries: string[]): boolean {
   return false;
 }
 
+/** Published apps share this address (gateway/paths.ts appPathsEnabled; read here to avoid an import cycle). */
+const appPathsOn = (env: NodeJS.ProcessEnv = process.env): boolean => env.WEBCHAT_APP_PATHS === '1';
+
+/**
+ * The operator chose to believe unsigned identity headers from the trusted proxy.
+ *
+ * NEVER combine this with excluding /apps/* from the front door's sign-in
+ * (EasyAuth excludedPaths): an excluded path reaches this server without the
+ * front door stripping a caller's own X-MS-* or X-Forwarded-User headers, and
+ * only the raw-path check (request-guard.ts nonCanonicalPath) keeps such a
+ * request from being re-read as another route. Startup warns when it is set.
+ */
+export const unsignedProxyTrust = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  env.WEBCHAT_TRUSTED_PROXY_UNSIGNED === '1';
+
 async function authenticateTrustedProxy(req: IncomingMessage, remoteIp: string): Promise<{ identity: string } | null> {
   const cleanIp = remoteIp.replace(/^::ffff:/, '');
   const cfg = proxyCfg();
@@ -1027,6 +1082,18 @@ async function authenticateTrustedProxy(req: IncomingMessage, remoteIp: string):
     });
     return { identity: email };
   }
+
+  // With /apps/ on, a signed identity only. Every header below is unsigned: it names whoever the sender says, and only
+  // the network position vouches for it. Behind App Service EasyAuth the
+  // identity comes from its signed id token instead (step 1b of authenticate,
+  // x-ms-token-aad-id-token); a lapsed token gets a 401 with the token-stale
+  // hint, which the web app answers with /.auth/refresh. The operator may
+  // still choose header trust (WEBCHAT_TRUSTED_PROXY_UNSIGNED=1), and even
+  // then never for a published app's path, which the front door lets through
+  // without a sign-in.
+  if (appPathsOn() && !unsignedProxyTrust()) return null;
+  const rawPath = (req.url ?? '/').split('?')[0];
+  if (/^\/(?:ws\/)?apps(?:\/|$)/i.test(rawPath)) return null;
 
   for (const ph of PLATFORM_HEADERS) {
     const identity = req.headers[ph.identity];

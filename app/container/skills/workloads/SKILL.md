@@ -45,6 +45,11 @@ running, and `list` shows it `running` with an error starting "not deployed".
 So redeploy whenever a change is ready to try, tell the person once the
 result says it is live, and keep coding meanwhile.
 
+Images and build base images already on this host are used as they are (no
+registry request); add `--pull` to `up` or `redeploy` only when the person
+wants newer base images. "Docker Hub's pull limit is used up" means wait up
+to an hour and try again.
+
 An image runs at the version approved on the card, even if its tag moves
 later: to take a newer version, run `up` again. Only public images can be
 pulled (no registry logins).
@@ -168,8 +173,9 @@ not carry `nanoclaw*` or `com.docker.*` labels.
 Limits: a service without one gets 512 MB and 0.5 CPU. All your stacks
 together share your quota: `ncl workloads quota`. Small services rarely need
 the default — set `deploy.resources.limits` (e.g. `cpus: "0.25"`,
-`memory: 256M`) so more fits. Every stack that is not deleted holds its
-approved size, stopped or not.
+`memory: 256M`) so more fits. A running, starting or asleep stack holds its
+approved size; a stopped or failed one holds nothing, so starting it needs
+room then (else: `not enough workload memory to start …`).
 
 ## Reaching your services
 
@@ -253,7 +259,7 @@ its "who can open" rule allows get in; NanoClaw signs them in.
 
 - `ncl workloads up --name myapp --file myapp/compose.yml --publish tailnet --reason "<what people use it for>"`
   — the card shows what runs and where people open it. `--publish` is the
-  route (`tailnet`, `cloudflare` or `port`). Options as for `expose`: `--who`,
+  route (`tailnet`, `cloudflare`, `port` or `apps`). Options as for `expose`: `--who`,
   `--emails`, `--app`; `--service`/`--port` only when NanoClaw cannot tell
   (it serves the one service that declares an `expose:` port, on that port —
   so declare one, e.g. `expose: ["8080"]`).
@@ -267,10 +273,11 @@ To publish a workload that already runs:
 
 - `ncl workloads expose --name myapp --service web --port 8080 --reason "<what people use it for>"`
   — asks an owner (approval card). Options: `--app <name>` (the first part of
-  its address; default the workload's name), `--route tailnet|cloudflare|port`
-  (needed only when more than one is on), `--who agent-members|only-me|signed-in`
+  its address; default the workload's name), `--route tailnet|cloudflare|port|apps`
+  (leave it out unless the person asked for one; if NanoClaw can't choose, it
+  says so. An app that is published already stays where it is), `--who agent-members|only-me|signed-in`
   (default `agent-members`: everyone who may use you; `only-me` is the person
-  who approves the card). On `cloudflare`
+  who approves the card). On `cloudflare` and `apps`
   also `--who specific --emails a@example.com,b@example.com` (named people,
   who must also be NanoClaw users signed in with that address).
 - `ncl workloads routes` — your apps, their address, who can open them, and
@@ -284,12 +291,29 @@ anything else. An app takes up to a couple of minutes to come up after the
 card (its state is `starting`); `url` stays empty until it is
 live. A state starting `not reachable:` says what is wrong — pass it on.
 
+**The `apps` route.** When an owner turned it on, an app opens at
+`https://<nanoclaw>/apps/<name>/` and this is the default: `--publish yes`, or
+`expose` without `--route`. Such an app:
+
+- is served at that path: use relative links, or read the prefix from
+  `X-Forwarded-Prefix` (`/apps/<name>`);
+- always runs sandboxed, with NanoClaw's API out of reach. There is no way to
+  turn that off, so build the app to work inside it;
+- **loses browser storage on every reload** (`localStorage`, `sessionStorage`;
+  no IndexedDB, no service worker). Keep anything worth keeping on the app's
+  server. Its cookies last until NanoClaw restarts;
+- can't serve an HTML page or a style sheet over 1 MB (the person sees an
+  error). Split it, or put large data in its own request;
+- shows a "Leaving to <host>" page with a link when it redirects to another site.
+
 Your app learns who is calling from request headers: `X-NanoClaw-User` (their
 sign-in name), `X-NanoClaw-Name`, and `X-NanoClaw-Identity` (a signed token
 for the app's own hostname, valid two minutes; the public key is at
-`/.nanoclaw/jwks.json` on the app's address). It never receives the visitor's
-own credentials or cookies from elsewhere. Serve plain HTTP on the port you
-publish; the address is HTTPS for people.
+`/.nanoclaw/jwks.json` on the app's address). On the `apps` route the key is at
+`/apps/<name>/.nanoclaw/jwks.json` and the hostname is `<name>.apps.internal`.
+An app that can't reach its own address needs the key as a file in the project.
+It never receives the visitor's own credentials or cookies from elsewhere.
+Serve plain HTTP on the port you publish; the address is HTTPS for people.
 
 An app with its own sign-in (Entra/MSAL, OAuth) doesn't need it here: people
 are already signed in to NanoClaw. If the project also runs elsewhere with

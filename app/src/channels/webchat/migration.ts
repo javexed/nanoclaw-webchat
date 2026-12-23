@@ -1687,3 +1687,83 @@ export const moduleWebchatModelEffort: Migration = {
     await db.exec(`ALTER TABLE webchat_models ADD COLUMN quick_effort TEXT;`);
   },
 };
+
+/**
+ * Each workload's Docker Compose project name, kept with it
+ * (workloads/docker.ts projectName). Only the column: which name an existing
+ * stack has is read from Docker at the first sweep
+ * (workloads/compose-project.ts adoptComposeProjects); never assumed here.
+ */
+export const moduleWebchatWorkloadComposeProject: Migration = {
+  version: 249,
+  name: 'webchat-workload-compose-project',
+  async up(db) {
+    if (!(await db.hasTable('workloads'))) return;
+    const cols = await db.all<{ name: string }>("SELECT name FROM pragma_table_info('workloads')");
+    if (!cols.some((c) => c.name === 'compose_project'))
+      await db.exec('ALTER TABLE workloads ADD COLUMN compose_project TEXT');
+  },
+};
+
+/**
+ * Which services keep the capabilities ordinary images need
+ * (modules/workloads/carried-caps.ts). Only the column: existing rows stay
+ * NULL, "not checked", and a service is carried only when Docker shows its
+ * container actually ran with Docker's default capabilities, not
+ * cap_drop: ALL (modules/workloads/carried-scan.ts). On an install that always
+ * dropped them, nothing is carried.
+ */
+export const moduleWebchatWorkloadCarriedCaps: Migration = {
+  version: 251,
+  name: 'webchat-workload-carried-caps',
+  async up(db) {
+    if (!(await db.hasTable('workloads'))) return;
+    const cols = await db.all<{ name: string }>("SELECT name FROM pragma_table_info('workloads')");
+    if (!cols.some((c) => c.name === 'carried_caps'))
+      await db.exec('ALTER TABLE workloads ADD COLUMN carried_caps TEXT');
+  },
+};
+
+/**
+ * Apps served under NanoClaw's own address, /apps/<name>/ (gateway/store.ts):
+ * the service each name leads to and who may open it.
+ */
+export const moduleWebchatGateway: Migration = {
+  version: 247,
+  name: 'webchat-gateway',
+  async up(db) {
+    await db.exec(`
+      CREATE TABLE IF NOT EXISTS webchat_gateway_routes (
+        id               TEXT PRIMARY KEY,
+        hostname         TEXT NOT NULL UNIQUE,
+        target           TEXT NOT NULL,
+        allow_json       TEXT NOT NULL DEFAULT '{}',
+        min_auth         TEXT NOT NULL DEFAULT 'any',
+        max_upload_mb    INTEGER,
+        easyauth_headers INTEGER NOT NULL DEFAULT 0,
+        enabled          INTEGER NOT NULL DEFAULT 1,
+        expires_at       INTEGER,
+        created_by       TEXT,
+        created_at       INTEGER NOT NULL,
+        updated_at       INTEGER NOT NULL
+      );
+    `);
+  },
+};
+
+/**
+ * When each person last signed out of NanoClaw: their published-app tokens
+ * (gateway/app-token.ts) minted before then are dead, across restarts too.
+ */
+export const moduleWebchatAppSignouts: Migration = {
+  version: 248,
+  name: 'webchat-app-signouts',
+  async up(db) {
+    await db.exec(`
+      CREATE TABLE IF NOT EXISTS webchat_app_signouts (
+        user_id       TEXT PRIMARY KEY,
+        signed_out_at INTEGER NOT NULL
+      );
+    `);
+  },
+};

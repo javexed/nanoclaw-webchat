@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { __resetWorkloadTunnelsForTest, registerWorkloadTunnel } from './workload-tunnel.js';
 
 import {
+  connectBuild,
   __setOllamaTargetsForTest,
   __setResolverForTest,
   BUILD_SESSION,
@@ -852,5 +853,21 @@ describe('Ollama through the general proxy', () => {
       expect(await ollamaPin('198.51.100.9', 11434, remote, own)).toEqual({ pin: null });
       expect(calls).toEqual([]);
     });
+  });
+});
+
+describe('a build reaching a registry’s private endpoint', () => {
+  const list = ['registry.example.com', '192.168.0.197:443'];
+  it('refuses a private address the build list does not name as address:port', async () => {
+    await expect(connectBuild('registry.example.com', 443, '192.168.0.198', list)).rejects.toThrow(
+      /not allowed directly/,
+    );
+    await expect(connectBuild('registry.example.com', 8443, '192.168.0.197', list)).rejects.toThrow(
+      /not allowed directly/,
+    );
+  });
+  it('refuses this host, Docker, the tailnet and metadata even when listed', async () => {
+    for (const addr of ['169.254.169.254', '127.0.0.1', '100.96.1.2', '172.17.0.1', '198.18.0.10'])
+      await expect(connectBuild('registry.example.com', 443, addr, [...list, `${addr}:443`])).rejects.toThrow();
   });
 });

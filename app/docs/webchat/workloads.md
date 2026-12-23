@@ -23,8 +23,13 @@ together, whatever the agents' quotas add up to. The preflight error names the
 slice it expects (`nanoclaw-wl-<install>.slice`, or `NANOCLAW_WORKLOAD_SLICE`).
 
 ```bash
-sudo deploy/workloads-slice.sh --name nanoclaw-wl-<install>.slice --memory 8G --cpus 4
+sudo deploy/workloads-slice.sh --name nanoclaw-wl-<install>.slice --memory 40% --cpus 4
 ```
+
+`--memory 40%` (recommended) is a share of the host's memory and follows a
+resize at the next boot or `systemctl daemon-reload`; a size (`8G`) is fixed.
+Running, deploying and asleep stacks hold their approved memory against it;
+stopped and failed ones hold nothing, so starting one needs room then.
 
 Docker creates a missing slice on its own, without limits; the preflight only
 accepts one with `MemoryMax` set.
@@ -497,9 +502,61 @@ The route is on when at least one port is usable. Its status reads
 `Connected`, or names the one thing missing; while some ports in the range are
 not set up yet, Admin → Publishing shows the setup command for them.
 
-`who: specific` is for the Cloudflare route only.
+`who: specific` is for the Cloudflare and `/apps/` routes only.
 
-## 8. In webchat
+## 8. Apps under NanoClaw's own address (optional)
+
+For an install with one host name and no tailnet or Cloudflare. Each app opens
+at `https://<nanoclaw>/apps/<name>/`, after NanoClaw's own sign-in.
+
+**Prefer a route above when you can.** There an app has an address of its own,
+so the browser keeps it apart from NanoClaw. Here it shares NanoClaw's address
+and a sandbox does that job instead.
+
+```bash
+WEBCHAT_APP_PATHS=1
+WEBCHAT_PUBLIC_URL=https://chat.example.com
+```
+
+Restart NanoClaw. The `apps` route is then on. It needs none of the app gateway
+in section 4. It is the default for new apps even when another route is on; an
+app that is published already stays on its route. To put a new app elsewhere,
+ask for that route (`--route`).
+
+What it does:
+
+- Every answer under `/apps/` carries a sandbox policy without
+  `allow-same-origin`. The app can't read NanoClaw's cookies, storage or API,
+  and there is no switch to turn the sandbox off.
+- An app never sees NanoClaw's sign-in. A person gets a token for one app,
+  good for 45 minutes idle and 8 hours at most; signing out ends it.
+- The app's cookies are kept on the server, in memory. Browser storage lasts only as long
+  as the page: a reload empties it.
+- HTML pages and style sheets are rewritten on the way, so one over 1 MB is
+  refused.
+- An app can check who is calling: the key for `X-NanoClaw-Identity` is at
+  `/apps/<name>/.nanoclaw/jwks.json`.
+- Behind a trusted proxy, a Basic password is not passed to the app: it may be
+  the proxy's own.
+
+What changes for NanoClaw itself while it is on:
+
+- Its page policy names its own files instead of its whole address.
+- Its API refuses reads from sandboxed pages and from scripts on other sites.
+- A request path in an odd spelling (`..`, `//`, encoded letters) is refused.
+- A sign-in token issued to another client is refused, unless that client is
+  in `WEBCHAT_OIDC_ALLOWED_CLIENTS`.
+- Unsigned identity headers from a trusted proxy are no longer believed. A
+  proxy that sends only those needs `WEBCHAT_TRUSTED_PROXY_UNSIGNED=1`. Never
+  set that and also exclude `/apps/*` from the proxy's sign-in.
+
+Behind Azure App Service sign-in, either exclude `/apps/*` there, or keep it
+signed in with `WEBCHAT_APP_PATHS_EDGE_COOKIES=1` (Chrome and Edge 135 or
+later). `WEBCHAT_APP_PATHS_RELAY=1` also lets apps save through that sign-in;
+it is experimental. `WEBCHAT_APP_PATHS_LOG=1` logs one line per request, never
+the token.
+
+## 9. In webchat
 
 ### Admin → Publishing (owner)
 
@@ -718,6 +775,14 @@ file, so these win. Only services that declare egress get them.
   `169.254.0.0/16` (cloud metadata), the tailnet's `100.64.0.0/10`, or the
   publishing edge subnet.
 
+**A service on this host** is the one exception. The stack lists its literal
+address and port, the agent has it on its Network list, and the operator lists
+it in `.env` (comma-separated):
+
+```bash
+NANOCLAW_WORKLOAD_HOST_SERVICES=192.0.2.5:11434
+```
+
 **Who decides.** The list is part of each service's line on the approval
 card ("may call …"), so adding or removing a host needs a new card from the
 same approvers as any deploy. Every entry must also be something the agent
@@ -829,6 +894,13 @@ address or to port 11434 is refused with a 503.
   line. Those values are pinned into the approved arguments: if anything
   changed before the owner answered, the deploy is refused. Images then run
   by that digest, even if the tag moves.
+- **Images and builds.** Only public images: NanoClaw's Docker calls carry
+  no logins, and an image already on the host is used without asking its
+  registry only if NanoClaw fetched it itself (recorded in
+  `data/workload-anonymous-images.json`), so one an operator pulled with a
+  login is not usable. A build's Dockerfile is read once, with no link at any
+  step of its path, hashed against the approval and handed to the builder from
+  NanoClaw's own folder; nothing is written into the build context.
 - **Secrets.** An owner sets a stack's own keys on the host
   (`ncl workloads secret-set --group <id> --name <stack> --secret API_KEY --value …
   [--services '["api"]']`; `secret-delete` removes one). They live in
@@ -843,7 +915,8 @@ address or to port 11434 is refused with a 503.
   app that prints its key does so only if an owner approved that code.
 - **Quota.** Memory and CPU per agent across its stacks
   (`ncl workloads quota-set --group <id> --memory_mb … --cpus … --disk_gb …`),
-  and the slice across all agents. Disk is measured every ten minutes (volume
+  and the slice across all agents; stopped and failed stacks count toward
+  neither, and a start that does not fit is refused. Disk is measured every ten minutes (volume
   and container ownership read from `docker inspect`); over the quota the
   agent's stacks are stopped.
 - **Backups.** Each stack's volumes nightly (local 01:00–06:00), newest 3

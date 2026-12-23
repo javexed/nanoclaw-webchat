@@ -35,6 +35,7 @@ import { callWorker, isLinked } from '../machines/links.js';
 import { getMember, isHealthy, listMembers, type Member } from '../machines/members.js';
 import { backupWorkload, listBackups } from './backup.js';
 import { buildsStillApproved, deployOnNode } from './control.js';
+import { withRoomToRun } from './room.js';
 import { compose, LOCAL_NODE, workDir } from './docker.js';
 import { notifyWorkloadAgent } from './notify.js';
 import { LOCAL, MIN_DISK_FREE_GB, placeWorkload, workerRooms, type Room } from './placement.js';
@@ -255,8 +256,21 @@ export async function moveUnit(u: Unit, to: string, reason: string, now = Date.n
         movedAt: w.movedAt,
         lastError: `not moved to ${await nodeName(to)}: ${done.lastError ?? 'failed'}`.slice(-2000),
       });
-      if (fromLinked && wasRunning) await compose(back, ['start'], 300_000).catch(() => undefined);
-      await updateWorkload(w.id, { state: wasRunning ? 'running' : 'stopped' });
+      // Back where it was, if there is still room there (room.ts): its share went with the move.
+      let up = wasRunning;
+      if (fromLinked && wasRunning)
+        await withRoomToRun(back, () => compose(back, ['start'], 300_000)).catch(async (err: unknown) => {
+          const why = String((err as Error).message ?? err);
+          // Room could not be read: started as before, best effort.
+          if (!why.startsWith('not enough'))
+            return compose(back, ['start'], 300_000).then(
+              () => undefined,
+              () => undefined,
+            );
+          up = false;
+          await updateWorkload(w.id, { lastError: `${back.lastError ?? ''}; ${why}`.slice(-2000) });
+        });
+      await updateWorkload(w.id, { state: up ? 'running' : 'stopped' });
       continue;
     }
     if (fromLinked)

@@ -11,8 +11,10 @@ import { audit } from '../../audit.js';
 import { GROUPS_DIR } from '../../config.js';
 import { getAgentGroup } from '../../db/agent-groups.js';
 import { log } from '../../log.js';
-import { isPlainFile, readNoFollow } from '../../no-follow-fs.js';
+import { isPlainFile, readNoFollow, readNoFollowBytes } from '../../no-follow-fs.js';
 import { availableOn, getMember, isolationRefusal } from '../machines/members.js';
+import { isOldApproval, upgradeOldApproval, type Upgrade } from './approval-upgrade.js';
+import { stillCarried } from './carried-caps.js';
 import { backupWorkload, listBackups, restoreVolumes, type Backup } from './backup.js';
 import { buildImage, ensureBuilder, removeBuilder } from './builder.js';
 import { assertDiskRoom } from './disk.js';
@@ -30,9 +32,10 @@ import {
   pruneOldImages,
   pulledImageName,
   pullHere,
+  removeOwnImages,
   refuseReservedImageLabels,
   removeWorkloadFiles,
-  resolveDigest,
+  resolveLocalFirst,
   sha256,
   shipImage,
   sizeWorkerSlice,
@@ -55,6 +58,7 @@ import {
 import { requireWorkloads } from './preflight.js';
 import { confinedBuildsOn } from './settings.js';
 import { deleteAllSecrets, hasSecrets } from './secrets.js';
+import { holders, noRoom, withRoomToRun } from './room.js';
 import { registerDeployBusy, wakeWorkload } from './sleep.js';
 import { translateCompose } from './translate.js';
 import {
@@ -74,6 +78,7 @@ import {
   buildsSince,
   claimNetwork,
   findWorkload,
+  getWorkload,
   insertWorkload,
   listWorkloads,
   markServingWhileDeploying,
@@ -83,18 +88,26 @@ import {
   type Workload,
 } from './store.js';
 
+/** A Dockerfile (or its .dockerignore) larger than this is refused. */
+const MAX_DOCKERFILE_BYTES = 1024 * 1024;
 export const WORKLOAD_NAME_RE = /^[a-z][a-z0-9-]{0,28}[a-z0-9]$/;
 /** A first deploy runs this long; Extend makes it this long from today again. */
 export const DEFAULT_DAYS = 30;
 const actor = (g: string): string => `agent:${g}`;
 
 /** How image references become digests; tests swap it. */
-let resolver: (ref: string) => Promise<string> = resolveDigest;
+// The copy here first: a tag pulled before needs no registry request (Docker Hub limits anonymous pulls).
+let resolver: (ref: string, pull?: boolean) => Promise<string> = resolveLocalFirst;
 export function __setResolverForTest(fn: ((ref: string) => Promise<string>) | null): void {
-  resolver = fn ?? resolveDigest;
+  resolver = fn ?? resolveLocalFirst;
 }
 
-async function groupDir(agentGroupId: string): Promise<string> {
+/** `--pull` on up and redeploy: fresh images and build bases from their registries. */
+export interface PullOpts {
+  pull?: boolean;
+}
+
+export async function groupDir(agentGroupId: string): Promise<string> {
   const g = await getAgentGroup(agentGroupId);
   if (!g) throw new Error('unknown agent');
   const dir = path.join(GROUPS_DIR, g.folder);
@@ -159,6 +172,7 @@ export async function checkWorkload(
   name: string,
   file: string,
   approved: Approved | null = null,
+  opts: PullOpts = {},
 ): Promise<Checked> {
   if (!WORKLOAD_NAME_RE.test(name))
     throw new Error('name must be 2–30 lowercase letters, digits and hyphens, starting with a letter');
@@ -168,7 +182,9 @@ export async function checkWorkload(
   const existing = await findWorkload(agentGroupId, name);
   const quota = await quotaFor(agentGroupId);
   assertDiskRoom(agentGroupId, quota.diskGb);
-  const others = (await listWorkloads({ agentGroupId })).filter((w) => w.id !== existing?.id);
+  // What holds a share now (room.ts): running, deploying or asleep stacks; a stopped one holds nothing.
+  const holding = await holders({ agentGroupId, name });
+  const others = holding.filter((w) => w.agentGroupId === agentGroupId);
   const usedMem = others.reduce((a, w) => a + w.approvedMemoryMb, 0);
   const usedCpu = others.reduce((a, w) => a + w.approvedCpus, 0);
   // A project's own Compose file: the safe parts translated first (translate.ts); paths are workspace-relative after.
@@ -198,13 +214,10 @@ export async function checkWorkload(
   if (placement.node === LOCAL_NODE) {
     const slice = await sliceStatus();
     if (!slice.ok) throw new Error(slice.reason);
-    // The node's ceiling across every agent.
-    const all = (await listWorkloads()).filter((w) => w.id !== existing?.id && w.node === LOCAL_NODE);
-    const nodeMem = all.reduce((a, w) => a + w.approvedMemoryMb, 0) + r.stack.total.memoryMb;
-    if (nodeMem > slice.memoryMaxMb)
-      throw new Error(
-        `this host's workload memory (${slice.memoryMaxMb} MB) would be exceeded (${nodeMem} MB); ask an owner`,
-      );
+    // The node's ceiling across every agent; checked again, under a lock, when it starts (room.ts).
+    const here = holding.filter((w) => w.node === LOCAL_NODE);
+    const free = slice.memoryMaxMb - here.reduce((a, w) => a + w.approvedMemoryMb, 0);
+    if (r.stack.total.memoryMb > free) throw new Error(noRoom(name, free, r.stack.total.memoryMb, 'host'));
   } else if (existing) {
     const m = await getMember(existing.node);
     const refused = m ? isolationRefusal(m) : null;
@@ -224,7 +237,9 @@ export async function checkWorkload(
     if (full) throw new Error(full);
   }
   // A stack holding secrets is pinned whole (shape.ts): its services' specs and build files.
-  const shape = await stackShape(dir, r.stack, resolver, approved, { pinAll: !!existing && hasSecrets(existing.id) });
+  const shape = await stackShape(dir, r.stack, (ref) => resolver(ref, opts.pull), approved, {
+    pinAll: !!existing && hasSecrets(existing.id),
+  });
   // The pin covers what runs: the translated file, so an included file or .env changed later needs a new card.
   return {
     text,
@@ -296,6 +311,7 @@ async function buildService(
   name: string,
   approved: Approved,
   builder: Awaited<ReturnType<typeof ensureBuilder>>,
+  pull = false,
 ): Promise<void> {
   const svc = w.stack.compose.services[name];
   const b = typeof svc.build === 'string' ? { context: svc.build } : (svc.build as Record<string, unknown>);
@@ -303,11 +319,22 @@ async function buildService(
   if (!want?.dockerfile || !want.args) throw new Error(`${name}: its build was never approved`);
   const context = await copyBuildContext(dir, String(b.context ?? '.'), path.join(workDir(w.id), 'build', name));
   const dfRel = plainSegments(dockerfileOf(b), 'build.dockerfile').join('/');
-  const df = path.join(context, dfRel);
-  const st = fs.lstatSync(df, { throwIfNoEntry: false });
-  if (!st || !st.isFile()) throw new Error(`${name}: the Dockerfile must be a plain file`);
-  if (hashText(fs.readFileSync(df, 'utf-8')) !== want.dockerfile)
+  // Read once, with no link at any step (the copy keeps the context's links): this text is what is
+  // hashed, pinned and built; buildx never reads a path in the context for it (builder.ts).
+  const plain = (rel: string): string | null => {
+    try {
+      return readNoFollowBytes(context, rel, MAX_DOCKERFILE_BYTES)?.toString('utf-8') ?? null;
+    } catch {
+      throw new Error(
+        `${name}: ${rel} must be a plain file (up to 1 MB) in the build context, not a link or through one`,
+      );
+    }
+  };
+  const dockerfileText = plain(dfRel);
+  if (dockerfileText === null) throw new Error(`${name}: the Dockerfile must be a plain file`);
+  if (hashText(dockerfileText) !== want.dockerfile)
     throw new Error(`${name}: the Dockerfile changed since the approval: run \`ncl workloads up\` for a new card`);
+  const dockerignoreText = plain(`${dfRel}.dockerignore`);
   if (hashArgs(b.args) !== want.args)
     throw new Error(`${name}: the build args changed since the approval: run \`ncl workloads up\` for a new card`);
   // A stack holding secrets: every file built from must be the approved ones, checked in the copy.
@@ -315,9 +342,17 @@ async function buildService(
     throw new Error(`${name}: its build files changed since the approval: run \`ncl workloads up\` for a new card`);
   await buildImage(
     builder,
-    { context, dockerfile: dfRel, target: b.target ? String(b.target) : undefined, args: b.args },
+    {
+      context,
+      dockerfile: dfRel,
+      dockerfileText,
+      dockerignoreText,
+      target: b.target ? String(b.target) : undefined,
+      args: b.args,
+    },
     builtImageName(w, name),
     path.join(workDir(w.id), 'image', name),
+    { pull },
   );
 }
 
@@ -331,12 +366,13 @@ async function shipImages(
   w: Workload,
   images: Record<string, string>,
   builds: string[],
+  pull = false,
 ): Promise<Record<string, string>> {
   const sent: Record<string, string> = {};
   for (const [name, ref] of Object.entries(images)) {
     if (builds.includes(name)) sent[name] = ref;
     else {
-      await pullHere(ref);
+      await pullHere(ref, pull);
       sent[name] = pulledImageName(w, name);
       await tagHere(ref, sent[name]);
     }
@@ -379,13 +415,19 @@ export async function oneDeployAtATime<T>(agentGroupId: string, name: string, ru
  * puts it back). `restore`: the containers are created, the backup's volumes
  * put in, and only then started. `start` false leaves it stopped.
  */
-export interface DeployOpts {
+export interface DeployOpts extends PullOpts {
   move?: boolean;
   restore?: string;
   start?: boolean;
 }
 
 async function deploy(w: Workload, agentGroupId: string, opts: DeployOpts = {}): Promise<Workload> {
+  // One that will run needs room now (room.ts); refused before anything changes.
+  if (opts.start !== false) return withRoomToRun(w, () => deployHeld(w, agentGroupId, opts));
+  return deployHeld(w, agentGroupId, opts);
+}
+
+async function deployHeld(w: Workload, agentGroupId: string, opts: DeployOpts): Promise<Workload> {
   inFlight.add(w.id);
   try {
     return await deployOnce(w, agentGroupId, opts);
@@ -444,14 +486,15 @@ async function deployOnce(w: Workload, agentGroupId: string, opts: DeployOpts = 
         );
       const dir = await groupDir(agentGroupId);
       const builder = await ensureBuilder(agentGroupId);
-      for (const name of builds) await buildService(w, dir, name, approved, builder);
+      for (const name of builds) await buildService(w, dir, name, approved, builder, opts.pull);
     }
     const images = serviceImages(w);
-    if (remote) writeFiles(w, network, await shipImages(w, images, builds));
+    if (remote) writeFiles(w, network, await shipImages(w, images, builds, opts.pull));
     else {
       writeFiles(w, network, images, overrideEgress(w, net.idx));
+      // Only what is not here yet (by its approved digest): Docker Hub limits anonymous pulls.
       const pulled = Object.keys(w.stack.compose.services).filter((n) => !builds.includes(n));
-      if (pulled.length) await compose(w, ['pull', '--quiet', ...pulled], 1_200_000);
+      for (const n of pulled) if (images[n]) await pullHere(images[n], opts.pull);
       // An image may not carry NanoClaw's labels (they mark agent containers), whatever its Dockerfile says.
       await refuseReservedImageLabels(Object.values(images));
     }
@@ -472,6 +515,11 @@ async function deployOnce(w: Workload, agentGroupId: string, opts: DeployOpts = 
         state: 'running',
         lastError: `not deployed, the previous version is still running: ${why}`.slice(-2000),
       });
+    // Some containers may have started: a failed stack holds no room (room.ts), so none may run.
+    if (swapping)
+      await compose(w, ['stop'], 300_000).catch((e) =>
+        log.warn('Could not stop a stack that failed to deploy', { workloadId: w.id, err: String(e).slice(0, 200) }),
+      );
     return updateWorkload(w.id, { state: 'failed', lastError: why.slice(-2000) });
   }
   // On a worker the agent reaches its stack through its proxy over the link (index.ts).
@@ -547,8 +595,9 @@ export async function upWorkload(
   file: string,
   createdBy: string | null,
   approved?: string,
+  opts: PullOpts = {},
 ): Promise<Workload> {
-  return oneDeployAtATime(agentGroupId, name, () => upWorkloadNow(agentGroupId, name, file, createdBy, approved));
+  return oneDeployAtATime(agentGroupId, name, () => upWorkloadNow(agentGroupId, name, file, createdBy, approved, opts));
 }
 
 async function upWorkloadNow(
@@ -557,40 +606,57 @@ async function upWorkloadNow(
   file: string,
   createdBy: string | null,
   approved?: string,
+  opts: PullOpts = {},
 ): Promise<Workload> {
-  // A card asks the registries afresh: an owner approving `up` approves today's digests.
-  const checked = await checkWorkload(agentGroupId, name, file);
+  // An image already here keeps its digest (no registry request); one not here, or with --pull, the registry's.
+  const checked = await checkWorkload(agentGroupId, name, file, null, opts);
   const { text, stack, existing, shape, placement } = checked;
   // From a card: the stack must still be the one the owner saw (file, digests, Dockerfiles, args).
   if (approved !== undefined && approved !== approvalPin(checked))
     throw new Error(
       `${file}, its images or its Dockerfiles changed after the approval: run \`ncl workloads up\` again for a new card`,
     );
-  const w = existing
-    ? await updateWorkload(existing.id, {
-        composeText: text,
-        stack,
-        approvedMemoryMb: stack.total.memoryMb,
-        approvedCpus: stack.total.cpus,
-        approvedShape: encodeApproved(shape),
-      })
-    : await insertWorkload({
-        agentGroupId,
-        name,
-        composeText: text,
-        stack,
-        addresses: {},
-        expiresAt: Date.now() + DEFAULT_DAYS * 86_400_000,
-        createdBy,
-        approvedShape: encodeApproved(shape),
-      }).then((n) => updateWorkload(n.id, { node: placement.node, placementReason: placement.reason }));
-  if (!existing) log.info('Workload placed', { workloadId: w.id, node: placement.node, reason: placement.reason });
-  return deploy(w, agentGroupId);
+  // Room for the size approved now, reserved before the row changes (room.ts); deploy() finds it held.
+  const sized = {
+    agentGroupId,
+    name,
+    node: placement.node,
+    approvedMemoryMb: stack.total.memoryMb,
+    approvedCpus: stack.total.cpus,
+  };
+  return withRoomToRun(sized, async () => {
+    const w = existing
+      ? await updateWorkload(existing.id, {
+          composeText: text,
+          stack,
+          carriedCaps: stillCarried(existing.carriedCaps, existing.stack.compose.services, stack.compose.services),
+          approvedMemoryMb: stack.total.memoryMb,
+          approvedCpus: stack.total.cpus,
+          approvedShape: encodeApproved(shape),
+        })
+      : await insertWorkload({
+          agentGroupId,
+          name,
+          composeText: text,
+          stack,
+          addresses: {},
+          expiresAt: Date.now() + DEFAULT_DAYS * 86_400_000,
+          createdBy,
+          approvedShape: encodeApproved(shape),
+        }).then((n) => updateWorkload(n.id, { node: placement.node, placementReason: placement.reason }));
+    if (!existing) log.info('Workload placed', { workloadId: w.id, node: placement.node, reason: placement.reason });
+    return deploy(w, agentGroupId, opts);
+  });
 }
 
 /** A change within the approved size and shape: no card. */
-export async function redeployWorkload(agentGroupId: string, name: string, file: string): Promise<Workload> {
-  return oneDeployAtATime(agentGroupId, name, async () => (await redeployChecks(agentGroupId, name, file))());
+export async function redeployWorkload(
+  agentGroupId: string,
+  name: string,
+  file: string,
+  opts: PullOpts = {},
+): Promise<Workload> {
+  return oneDeployAtATime(agentGroupId, name, async () => (await redeployChecks(agentGroupId, name, file, opts))());
 }
 
 /**
@@ -603,19 +669,26 @@ export async function prepareRedeploy(
   agentGroupId: string,
   name: string,
   file: string,
+  opts: PullOpts = {},
 ): Promise<() => Promise<Workload>> {
   if (deploying.has(`${agentGroupId}\0${name}`))
     throw new Error(`"${name}" is already deploying: wait for it to finish (\`ncl workloads status\`), then try again`);
-  const step = await redeployChecks(agentGroupId, name, file);
+  const step = await redeployChecks(agentGroupId, name, file, opts);
   return () => oneDeployAtATime(agentGroupId, name, step);
 }
 
-async function redeployChecks(agentGroupId: string, name: string, file: string): Promise<() => Promise<Workload>> {
+async function redeployChecks(
+  agentGroupId: string,
+  name: string,
+  file: string,
+  opts: PullOpts = {},
+): Promise<() => Promise<Workload>> {
   const existing = await findWorkload(agentGroupId, name);
   if (!existing)
     throw new Error(`no workload "${name}" yet: the first deploy is \`ncl workloads up\` (needs an approval)`);
   const approved = decodeApproved(existing.approvedShape);
-  const { text, stack, shape } = await checkWorkload(agentGroupId, name, file, approved);
+  // Image services keep their approved digests (a changed one needs `up`); --pull refreshes build bases.
+  const { text, stack, shape } = await checkWorkload(agentGroupId, name, file, approved, opts);
   if (!approved || shape.hash !== approved.hash)
     throw new Error(
       `the images, Dockerfiles, build args or capabilities${hasSecrets(existing.id) ? ' (or, as it holds secrets, its services or build files)' : ''} changed since the approval: use \`ncl workloads up\` (needs an approval)`,
@@ -626,7 +699,8 @@ async function redeployChecks(agentGroupId: string, name: string, file: string):
     );
   return async () => {
     if (hasBuild(stack)) await noteUnapprovedBuild(agentGroupId);
-    return deploy(await updateWorkload(existing.id, { composeText: text, stack }), agentGroupId);
+    const carriedCaps = stillCarried(existing.carriedCaps, existing.stack.compose.services, stack.compose.services);
+    return deploy(await updateWorkload(existing.id, { composeText: text, stack, carriedCaps }), agentGroupId, opts);
   };
 }
 
@@ -645,6 +719,40 @@ async function redeployApprovedNow(agentGroupId: string, name: string): Promise<
   assertDiskRoom(agentGroupId, (await quotaFor(agentGroupId)).diskGb);
   if (hasBuild(w.stack)) await noteUnapprovedBuild(agentGroupId);
   return deploy(w, agentGroupId);
+}
+
+/**
+ * Rewrite approvals in the old form (approval-upgrade.ts) where what is on
+ * record is exactly what was approved; once after a start (reconcile.ts).
+ * The rest keep theirs and need an owner's card for their next deploy.
+ */
+export async function upgradeOldApprovals(): Promise<{ upgraded: string[]; left: Record<string, string> }> {
+  const upgraded: string[] = [];
+  const left: Record<string, string> = {};
+  for (const w of await listWorkloads()) {
+    if (w.state === 'deleted' || !isOldApproval(w.approvedShape)) continue;
+    const r = await groupDir(w.agentGroupId)
+      .then((dir) =>
+        upgradeOldApproval(w.approvedShape!, dir, w.stack, (ref) => resolver(ref), { pinAll: hasSecrets(w.id) }),
+      )
+      .catch((err: unknown): Upgrade => ({ ok: false, why: String((err as Error).message ?? err) }));
+    if (r.ok) {
+      // A registry was asked meanwhile: an approval given since then stands.
+      if ((await getWorkload(w.id))?.approvedShape !== w.approvedShape) continue;
+      await updateWorkload(w.id, { approvedShape: r.approvedShape });
+      audit({ type: 'workload.approval_upgraded', actor: 'system', effect: 'allow', detail: { workload: w.id } });
+      upgraded.push(w.name);
+    } else {
+      left[w.name] = r.why;
+      log.warn('Workload approval kept in its old form: its next deploy needs an owner card', {
+        workload: w.id,
+        name: w.name,
+        why: r.why,
+      });
+    }
+  }
+  if (upgraded.length) log.info('Workload approvals rewritten with digests', { workloads: upgraded });
+  return { upgraded, left };
 }
 
 /**
@@ -768,7 +876,11 @@ async function startWorkloadNow(agentGroupId: string, name: string): Promise<Wor
   // Asleep: its containers are there, so a start is enough (no rebuild).
   if (w.state === 'stopped' && w.asleepAt !== null) {
     await wakeWorkload(w.id);
-    return own(agentGroupId, name);
+    const after = await own(agentGroupId, name);
+    // Not woken (no room, or it failed): say why; it stays asleep, so a later visit tries again.
+    if (after.state !== 'running')
+      throw new Error((after.lastError ?? `${name} did not start`).replace(/^did not wake: /, ''));
+    return after;
   }
   requireWorkloads();
   assertDiskRoom(agentGroupId, (await quotaFor(agentGroupId)).diskGb);
@@ -790,10 +902,14 @@ export async function downWorkload(agentGroupId: string, name: string): Promise<
 /** Remove containers AND volumes. Held for an owner's card by the CLI. */
 export async function deleteWorkload(agentGroupId: string, name: string): Promise<Workload> {
   const w = await own(agentGroupId, name);
+  // On a worker every image the stack runs is its own (nc-…:pulled/:built); here pulled ones are shared, so
+  // only its own names go (removeOwnImages).
+  const rmi = w.node === LOCAL_NODE ? 'local' : 'all';
   if (fs.existsSync(path.join(workDir(w.id), 'stack.yml')))
-    await compose(w, ['down', '--volumes', '--remove-orphans', '--rmi', 'local'], 300_000).catch((err) => {
+    await compose(w, ['down', '--volumes', '--remove-orphans', '--rmi', rmi], 300_000).catch((err) => {
       throw new Error(`could not remove ${name}: ${String((err as Error).message).slice(-500)}`);
     });
+  await removeOwnImages(w);
   await removeWorkloadFiles(w);
   deleteAllSecrets(w.id);
   audit({ type: 'workload.delete', actor: actor(agentGroupId), effect: 'allow', detail: { workload: w.id } });

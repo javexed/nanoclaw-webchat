@@ -25,6 +25,8 @@ export const PROXY_ENV = {
   ...LOOPBACK_ENV,
   WEBCHAT_TRUSTED_PROXY_IPS: '127.0.0.1',
   WEBCHAT_TRUSTED_PROXY_HEADER: 'x-forwarded-user',
+  // Header trust is the operator's explicit choice now (auth.ts unsignedProxyTrust).
+  WEBCHAT_TRUSTED_PROXY_UNSIGNED: '1',
 };
 
 /** Stub exactly `env` (undefined stubs as ''), then load a fresh migrated DB and server module. */

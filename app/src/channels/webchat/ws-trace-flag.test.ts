@@ -11,7 +11,12 @@ import { WebSocket } from 'ws';
 import { closeDb, getDb, initTestDb } from '../../db/connection.js';
 import { runMigrations } from '../../db/migrations/index.js';
 
-vi.mock('./request-guard.js', () => ({ originAllowed: () => true, hostAllowed: async () => true }));
+vi.mock('./request-guard.js', () => ({
+  originAllowed: () => true,
+  hostAllowed: async () => true,
+  nonCanonicalPath: () => false,
+  redactAppToken: (p: string) => p,
+}));
 vi.mock('./access.js', async (orig) => ({
   ...(await orig<typeof import('./access.js')>()),
   canAccessRoom: async () => true,

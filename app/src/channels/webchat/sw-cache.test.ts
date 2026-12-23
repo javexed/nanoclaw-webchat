@@ -4,7 +4,7 @@
  * sw.js itself (whose content embeds the version, which would otherwise be
  * circular).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -44,6 +44,18 @@ describe('computeSwCacheVersion', () => {
     const before = computeSwCacheVersion(dir);
     fs.writeFileSync(path.join(dir, 'logo.svg'), '<svg/>');
     expect(computeSwCacheVersion(dir)).not.toBe(before);
+  });
+
+  it('changes with a setting that changes the page policy, and back', async () => {
+    const before = computeSwCacheVersion(dir);
+    const seen = new Set([before]);
+    for (const key of ['WEBCHAT_APP_PATHS', 'WEBCHAT_INTERNET_PROBE']) {
+      vi.stubEnv(key, '1');
+      seen.add(computeSwCacheVersion(dir));
+    }
+    expect(seen.size).toBe(3);
+    vi.unstubAllEnvs();
+    expect(computeSwCacheVersion(dir)).toBe(before);
   });
 
   it('ignores sw.js content (avoids the self-referential hash)', async () => {
