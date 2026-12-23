@@ -7,7 +7,7 @@ import { showToast } from '../core/toast.js';
 import { apiJson, authFetch, getAuthToken, setAuthToken } from '../core/api.js';
 import { state } from '../core/state.js';
 import { connect } from '../core/ws.js';
-import { checkSessionExpired } from '../core/session-expiry.js';
+import { checkSessionExpired, settleStaleToken } from '../core/session-expiry.js';
 import { loadLearningMaster } from './learn.js';
 import { rememberServerAuthHint } from './members.js';
 import { enableWebPush } from './settings.js';
@@ -50,6 +50,11 @@ export async function checkAuth() {
       });
       if (res.type === 'opaqueredirect') return 'expired';
       if (res.ok) return 'ok';
+      // The front door's stored token lapsed: renew it, then ask again.
+      if (res.status === 401 && res.headers.get('x-webchat-auth-hint') === 'token-stale') {
+        if (await settleStaleToken()) return 'stale';
+        continue;
+      }
       // A real verdict from the server — stop retrying, show the login screen.
       if (res.status === 401 || res.status === 403) return 'unauthenticated';
       // Anything else (502 while the host restarts, other 5xx) is worth a retry.
@@ -72,6 +77,7 @@ export async function reprobeAuthWhenOnline() {
     await new Promise((r) => window.addEventListener('online', r, { once: true }));
   }
   const verdict = await checkAuth();
+  if (verdict === 'stale') return; // the banner has it
   if (verdict === 'expired') {
     void checkSessionExpired();
     return;

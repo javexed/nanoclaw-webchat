@@ -6,6 +6,7 @@
 import { apiJson, authFetch } from '../core/api.js';
 import { $, esc } from '../core/dom.js';
 import { showToast, toastError } from '../core/toast.js';
+import { edgeLogoutFrom } from './edge-logout.js';
 import { showConfirmModal } from './modals.js';
 
 interface SignIn {
@@ -102,10 +103,12 @@ async function unlink(alias: string): Promise<void> {
 }
 
 async function signOut(): Promise<void> {
+  let next = '/';
   try {
-    await authFetch('/auth/logout', { method: 'POST', headers: { 'X-Webchat-CSRF': '1' } });
+    const res = await authFetch('/auth/logout', { method: 'POST', headers: { 'X-Webchat-CSRF': '1' } });
+    next = edgeLogoutFrom(await res.json().catch(() => null));
   } finally {
-    location.replace('/');
+    location.replace(next);
   }
 }
 

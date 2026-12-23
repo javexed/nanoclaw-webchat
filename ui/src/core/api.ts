@@ -10,7 +10,7 @@
 // elsewhere: the token travels only in the Authorization header on same-origin
 // relative URLs and in the WS subprotocol — never in a URL.
 import { noteAuthHint } from './platform-token.js';
-import { checkSessionExpired, sessionExpiredShown } from './session-expiry.js';
+import { checkSessionExpired, sessionExpiredShown, settleStaleToken } from './session-expiry.js';
 
 let authToken: string = sessionStorage.getItem('nanoclaw-token') || '';
 
@@ -45,7 +45,17 @@ export function authFetch(url: string, opts: RequestInit = {}): Promise<Response
   // than letting each poll fail into the console.
   if (sessionExpiredShown()) return PAUSED();
   return fetch(url, { ...opts, headers }).then(
-    (res) => {
+    async (res) => {
+      // A refusal for a lapsed platform token: renew it, then try once more.
+      if (res.status === 401 && res.headers.get('x-webchat-auth-hint') === 'token-stale' && !staleRetry.has(url)) {
+        if (await staleOnce()) return PAUSED();
+        staleRetry.add(url);
+        try {
+          return await authFetch(url, opts);
+        } finally {
+          staleRetry.delete(url);
+        }
+      }
       // Every authenticated response may carry the platform-token hint.
       noteAuthHint(res);
       return res;
@@ -59,6 +69,16 @@ export function authFetch(url: string, opts: RequestInit = {}): Promise<Response
       throw err;
     },
   );
+}
+
+/** Requests being retried after a token refresh: never twice. */
+const staleRetry = new Set<string>();
+let settling: Promise<boolean> | null = null;
+function staleOnce(): Promise<boolean> {
+  settling ??= settleStaleToken().finally(() => {
+    settling = null;
+  });
+  return settling;
 }
 
 /** A request that never settles: callers stay quiet while the banner is up. */

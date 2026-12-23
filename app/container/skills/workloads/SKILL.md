@@ -259,7 +259,7 @@ its "who can open" rule allows get in; NanoClaw signs them in.
 
 - `ncl workloads up --name myapp --file myapp/compose.yml --publish tailnet --reason "<what people use it for>"`
   — the card shows what runs and where people open it. `--publish` is the
-  route (`tailnet`, `cloudflare` or `port`). Options as for `expose`: `--who`,
+  route (`tailnet`, `cloudflare`, `port` or `apps`). Options as for `expose`: `--who`,
   `--emails`, `--app`; `--service`/`--port` only when NanoClaw cannot tell
   (it serves the one service that declares an `expose:` port, on that port —
   so declare one, e.g. `expose: ["8080"]`).
@@ -273,10 +273,10 @@ To publish a workload that already runs:
 
 - `ncl workloads expose --name myapp --service web --port 8080 --reason "<what people use it for>"`
   — asks an owner (approval card). Options: `--app <name>` (the first part of
-  its address; default the workload's name), `--route tailnet|cloudflare|port`
+  its address; default the workload's name), `--route tailnet|cloudflare|port|apps`
   (needed only when more than one is on), `--who agent-members|only-me|signed-in`
   (default `agent-members`: everyone who may use you; `only-me` is the person
-  who approves the card). On `cloudflare`
+  who approves the card). On `cloudflare` and `apps`
   also `--who specific --emails a@example.com,b@example.com` (named people,
   who must also be NanoClaw users signed in with that address).
 - `ncl workloads routes` — your apps, their address, who can open them, and
@@ -289,6 +289,17 @@ one on in Admin → Publishing. Hand people the `url` from `routes`, never
 anything else. An app takes up to a couple of minutes to come up after the
 card (its state is `starting`); `url` stays empty until it is
 live. A state starting `not reachable:` says what is wrong — pass it on.
+
+**The `apps` route.** When an owner turned it on, an app opens at
+`https://<nanoclaw>/apps/<name>/` and this is the default: `--publish yes`, or
+`expose` without `--route`. Such an app:
+
+- is served at that path: use relative links, or read the prefix from
+  `X-Forwarded-Prefix` (`/apps/<name>`);
+- always runs sandboxed: browser storage and cookies are its own, kept apart
+  from NanoClaw's, and NanoClaw's API is out of reach. There is no way to turn
+  that off, so build the app to work inside it;
+- shows a "Leaving to <host>" page with a link when it redirects to another site.
 
 Your app learns who is calling from request headers: `X-NanoClaw-User` (their
 sign-in name), `X-NanoClaw-Name`, and `X-NanoClaw-Identity` (a signed token

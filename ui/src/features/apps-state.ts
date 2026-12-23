@@ -5,7 +5,7 @@
 // applies at once ("narrow") or goes to an approval card ("widen").
 import { ref, shallowRef } from 'vue';
 
-export type RouteKind = 'tailnet' | 'cloudflare';
+export type RouteKind = 'apps' | 'tailnet' | 'cloudflare';
 export type RouteChoice = 'off' | RouteKind;
 export type Who = 'only-me' | 'specific' | 'agent-members' | 'signed-in';
 export type AppState = 'running' | 'stopped' | 'needs-approval';
@@ -80,14 +80,21 @@ export function classifyChange(prev: AppSetting, next: AppSetting): Change {
   return widensAccess(prev, next) ? 'widen' : 'narrow';
 }
 
-const ROUTE_LABEL: Record<RouteChoice, string> = { off: 'Off', tailnet: 'Tailnet', cloudflare: 'Cloudflare' };
+const ROUTE_LABEL: Record<RouteChoice, string> = {
+  off: 'Off',
+  apps: '/apps/',
+  tailnet: 'Tailnet',
+  cloudflare: 'Cloudflare',
+};
+/** Routes that can name people by email. */
+const NAMES_PEOPLE = (r: RouteChoice): boolean => r === 'cloudflare' || r === 'apps';
 
 /** Off, plus the routes that are on — and the row's own route even when it was switched off since. */
 export function routeOptions(
   enabled: readonly RouteKind[],
   current: RouteChoice,
 ): Array<{ value: RouteChoice; label: string }> {
-  const kinds = (['tailnet', 'cloudflare'] as const).filter((k) => enabled.includes(k) || k === current);
+  const kinds = (['apps', 'tailnet', 'cloudflare'] as const).filter((k) => enabled.includes(k) || k === current);
   return [{ value: 'off', label: ROUTE_LABEL.off }, ...kinds.map((k) => ({ value: k, label: ROUTE_LABEL[k] }))];
 }
 
@@ -98,13 +105,12 @@ const WHO_LABEL: Record<Who, string> = {
   specific: 'Specific people…',
 };
 
-/** Who can open it, for a route: Cloudflare adds Specific people…. None while Off. */
+/** Who can open it, for a route: /apps/ and Cloudflare add Specific people…. None while Off. */
 export function whoOptions(route: RouteChoice): Array<{ value: Who; label: string }> {
   if (route === 'off') return [];
-  const order: Who[] =
-    route === 'cloudflare'
-      ? ['only-me', 'agent-members', 'signed-in', 'specific']
-      : ['only-me', 'agent-members', 'signed-in'];
+  const order: Who[] = NAMES_PEOPLE(route)
+    ? ['only-me', 'agent-members', 'signed-in', 'specific']
+    : ['only-me', 'agent-members', 'signed-in'];
   return order.map((value) => ({ value, label: WHO_LABEL[value] }));
 }
 
@@ -118,7 +124,7 @@ export const STATE_LABEL: Record<AppState, string> = {
 export function nextForRoute(row: Pick<AppRow, 'route' | 'who' | 'emails'>, route: RouteChoice): AppSetting {
   if (route === 'off') return { route, who: row.who, emails: row.emails };
   if (row.route === 'off') return { route, who: 'agent-members', emails: [] };
-  if (row.who === 'specific' && route !== 'cloudflare') return { route, who: 'only-me', emails: [] };
+  if (row.who === 'specific' && !NAMES_PEOPLE(route)) return { route, who: 'only-me', emails: [] };
   return { route, who: row.who, emails: row.who === 'specific' ? row.emails : [] };
 }
 

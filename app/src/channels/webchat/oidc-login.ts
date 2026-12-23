@@ -30,6 +30,7 @@ import type { IncomingMessage } from 'http';
 import { log } from '../../log.js';
 
 import { oidcSettings, verifyOidcTokenDetailed, type OidcIdentity } from './auth.js';
+import { nonCanonicalPath } from './request-guard.js';
 
 export { oidcLoginEnabled } from './auth.js';
 
@@ -64,7 +65,24 @@ interface Attempt {
   redirectUri: string;
   /** Linking: the account signed in when the attempt began. */
   linkFrom?: string;
+  /** Where to send the browser after signing in (safeNext). */
+  next?: string;
   createdAt: number;
+}
+
+/**
+ * Only a published app's way in (/app-open/<name>/…) may be returned to: an open "next" would turn the
+ * sign-in page into a redirector. The app path must be canonical (no `..`,
+ * `//`, `\` or encoded separators), as every request path must be.
+ */
+export function safeNext(next: string | null | undefined): string | undefined {
+  if (!next) return undefined;
+  if (
+    /^\/app-open\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\/[\w\-.~%!$&'()*+,;=:@/]*)?(?:\?[\w%=&.~+-]*)?$/.test(next) &&
+    !nonCanonicalPath(next)
+  )
+    return next;
+  return undefined;
 }
 const ATTEMPT_TTL_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 500;
@@ -111,14 +129,21 @@ export function stateFromCookie(header: string | string[] | undefined): string |
 }
 
 /** Begin a sign-in: the provider URL to send the browser to. */
-export function beginLogin(opts: { redirectUri: string; linkFrom?: string; now?: number }): string {
+export function beginLogin(opts: { redirectUri: string; linkFrom?: string; next?: string; now?: number }): string {
   const cfg = oidcSettings();
   const now = opts.now ?? Date.now();
   sweepAttempts(now);
   const state = b64url(randomBytes(24));
   const verifier = b64url(randomBytes(32));
   const nonce = b64url(randomBytes(16));
-  attempts.set(state, { verifier, nonce, redirectUri: opts.redirectUri, linkFrom: opts.linkFrom, createdAt: now });
+  attempts.set(state, {
+    verifier,
+    nonce,
+    redirectUri: opts.redirectUri,
+    linkFrom: opts.linkFrom,
+    next: safeNext(opts.next),
+    createdAt: now,
+  });
   const u = new URL(cfg.authorizeUrl);
   // Keep any query the provider's endpoint already carries.
   const q = new URLSearchParams(u.search);
@@ -143,7 +168,8 @@ export function beginLogin(opts: { redirectUri: string; linkFrom?: string; now?:
 }
 
 export type LoginResult =
-  { ok: true; identity: OidcIdentity; linkFrom?: string } | { ok: false; reason: string; detail?: string };
+  | { ok: true; identity: OidcIdentity; linkFrom?: string; next?: string }
+  | { ok: false; reason: string; detail?: string };
 
 /**
  * Finish a sign-in: exchange the code, verify the id token and its nonce.
@@ -216,7 +242,7 @@ export async function completeLogin(
     log.warn('OIDC sign-in: id token refused', { reason: verified.reason });
     return { ok: false, reason: 'token', detail: verified.reason };
   }
-  return { ok: true, identity: verified.identity, linkFrom: attempt.linkFrom };
+  return { ok: true, identity: verified.identity, linkFrom: attempt.linkFrom, next: attempt.next };
 }
 
 /** Plain words for the login screen. */

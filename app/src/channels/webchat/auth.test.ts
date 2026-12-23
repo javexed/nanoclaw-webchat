@@ -32,6 +32,12 @@ function fakeReq(
   } as unknown as IncomingMessage;
 }
 
+// Header trust is an explicit operator choice (WEBCHAT_TRUSTED_PROXY_UNSIGNED);
+// the tests of what it trusts opt in. The default is tested on its own below.
+beforeEach(() => {
+  vi.stubEnv('WEBCHAT_TRUSTED_PROXY_UNSIGNED', '1');
+});
+
 afterEach(async () => {
   vi.unstubAllEnvs();
   serve.dedicated = false;
@@ -1049,6 +1055,81 @@ describe('authenticateRequest — OIDC bearer / EasyAuth id token', () => {
     r = await auth.authenticateRequest(viaProxy(mint({ ...baseClaims(), aud: 'someone-else' })));
     expect(r.ok && r.source).toBe('proxy-header');
     expect(r.ok && r.hint).toBeUndefined();
+  });
+
+  it('refuses a token another client obtained for this audience (azp / appid), with /apps/ on', async () => {
+    vi.stubEnv('WEBCHAT_APP_PATHS', '1');
+    const auth = await loadAuthWithEnv(OIDC_ONLY);
+    const tryWith = async (extra: Record<string, unknown>) =>
+      (await auth.authenticateRequest(bearer(mint({ ...baseClaims(), ...extra })))).ok;
+    expect(await tryWith({})).toBe(true);
+    expect(await tryWith({ azp: AUD })).toBe(true);
+    expect(await tryWith({ appid: AUD })).toBe(true);
+    expect(await tryWith({ azp: 'some-other-client' })).toBe(false);
+    expect(await tryWith({ appid: 'some-other-client' })).toBe(false);
+    expect(await tryWith({ azp: AUD, appid: 'x' })).toBe(false);
+    vi.stubEnv('WEBCHAT_OIDC_ALLOWED_CLIENTS', 'cli-1, cli-2');
+    expect(await tryWith({ azp: 'cli-2' })).toBe(true);
+  });
+
+  describe('with /apps/ on, without the operator opting in to unsigned headers (the default)', () => {
+    beforeEach(() => {
+      vi.stubEnv('WEBCHAT_APP_PATHS', '1');
+      vi.stubEnv('WEBCHAT_TRUSTED_PROXY_UNSIGNED', '');
+    });
+    const fromEdge = (headers: Record<string, string>, url = '/api/auth/check') =>
+      Object.assign(fakeReq({ remoteAddress: '10.0.0.5', headers }), { url });
+
+    it('takes identity only from the verified EasyAuth id token', async () => {
+      const auth = await loadAuthWithEnv({
+        ...OIDC_ONLY,
+        WEBCHAT_TRUSTED_PROXY_IPS: '10.0.0.5',
+        WEBCHAT_TRUSTED_PROXY_HEADER: 'x-forwarded-user',
+      });
+      const ok = await auth.authenticateRequest(
+        fromEdge({ 'x-ms-token-aad-id-token': mint(baseClaims()), 'x-forwarded-user': 'mallory' }),
+      );
+      expect(ok.ok && ok.source).toBe('oidc');
+      expect(ok.ok && ok.userId).toBe('webchat:jane.doe@example.com');
+      // The unsigned headers alone name no one: not the generic one, not EasyAuth's principal pair.
+      expect((await auth.authenticateRequest(fromEdge({ 'x-forwarded-user': 'mallory' }))).ok).toBe(false);
+      expect(
+        (
+          await auth.authenticateRequest(
+            fromEdge({ 'x-ms-client-principal-name': 'mallory@example.com', 'x-ms-client-principal': 'e30=' }),
+          )
+        ).ok,
+      ).toBe(false);
+      // A token signed by someone else, or for another app, names no one either.
+      expect(
+        (await auth.authenticateRequest(fromEdge({ 'x-ms-token-aad-id-token': mint({ ...baseClaims(), aud: 'x' }) })))
+          .ok,
+      ).toBe(false);
+    });
+
+    it('refuses an expired id token with the token-stale hint, so the web app refreshes it', async () => {
+      const auth = await loadAuthWithEnv({ ...OIDC_ONLY, WEBCHAT_TRUSTED_PROXY_IPS: '10.0.0.5' });
+      const r = await auth.authenticateRequest(
+        fromEdge({
+          'x-ms-token-aad-id-token': mint({ ...baseClaims(), exp: nowS() - 3600 }),
+          'x-ms-client-principal-name': 'Jane.Doe@Example.com',
+          'x-ms-client-principal': 'e30=',
+        }),
+      );
+      expect(r).toEqual({ ok: false, reason: 'Unauthorized', hint: 'token-stale' });
+    });
+
+    it('never believes a header on a published app’s path, even with the opt-in', async () => {
+      vi.stubEnv('WEBCHAT_TRUSTED_PROXY_UNSIGNED', '1');
+      const auth = await loadAuthWithEnv({
+        ...OIDC_ONLY,
+        WEBCHAT_TRUSTED_PROXY_IPS: '10.0.0.5',
+        WEBCHAT_TRUSTED_PROXY_HEADER: 'x-forwarded-user',
+      });
+      for (const url of ['/apps/notes/x', '/ws/apps/notes/~t/s', '/APPS/notes/'])
+        expect((await auth.authenticateRequest(fromEdge({ 'x-forwarded-user': 'mallory' }, url))).ok, url).toBe(false);
+      expect((await auth.authenticateRequest(fromEdge({ 'x-forwarded-user': 'alice' }, '/api/x'))).ok).toBe(true);
+    });
   });
 });
 

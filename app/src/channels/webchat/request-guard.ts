@@ -122,3 +122,51 @@ export function __resetRequestGuardForTest(): void {
   tailnet = null;
   tailnetLoading = null;
 }
+
+/**
+ * Any request to NanoClaw's API (reads too): not from an opaque page
+ * (`Origin: null`: a published app under /apps/, any sandboxed frame), and
+ * not a script on another site. A page load from elsewhere (a link to an
+ * /api/ file opened from mail) is a navigation and still allowed: its answer
+ * goes to the person, not to a script.
+ */
+export function apiReadAllowed(req: IncomingMessage): boolean {
+  if (req.headers.origin === 'null') return false;
+  const site = String(req.headers['sec-fetch-site'] ?? '').toLowerCase();
+  const mode = String(req.headers['sec-fetch-mode'] ?? '').toLowerCase();
+  return !(site === 'cross-site' && mode !== 'navigate');
+}
+
+/**
+ * The raw request path is not in its one canonical spelling. Proxies and the
+ * sign-in front door match paths as raw text, while URL parsing here resolves
+ * `..`, `%2e` and `\`: `/apps/../api/…` would pass the front door's /apps/
+ * exclusion yet land on /api/. Every such spelling is refused before routing,
+ * as is any case other than lowercase for the app prefixes the front door
+ * may match without regard to case.
+ */
+export function nonCanonicalPath(rawUrl: string): boolean {
+  const q = rawUrl.indexOf('?');
+  const p = q < 0 ? rawUrl : rawUrl.slice(0, q);
+  if (!p.startsWith('/') || p.includes('//') || p.includes('\\')) return true;
+  if (/%(2e|2f|5c|00)/i.test(p) || /[\x00-\x20\x7f#]/.test(p)) return true;
+  // An encoded unreserved character (letters, digits, - . _ ~) has a plain
+  // spelling; some parsers decode it and some do not (`/%61pps/` is `/apps/`).
+  if (/%(3[0-9]|4[1-9a-f]|5[0-9a]|6[1-9a-f]|7[0-9a]|2d|5f|7e)/i.test(p)) return true;
+  // `.`, `..` and any segment ending in a dot (`/apps./`, Windows-style trims).
+  if (p.split('/').some((s) => s.endsWith('.'))) return true;
+  const lower = p.toLowerCase();
+  for (const prefix of ['/apps', '/ws/apps', '/app-open']) {
+    if ((lower === prefix || lower.startsWith(`${prefix}/`)) && !p.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
+/**
+ * A request path as it may go into a log: a published app's capability token
+ * (`/apps/<name>/~<token>/…`, also under /ws/) replaced by `~…`. The token is
+ * the only credential there, so a log line must never carry it.
+ */
+export function redactAppToken(path: string): string {
+  return path.replace(/(\/apps\/[^/]{1,63}\/)~[^/?#]{1,2048}/gi, '$1~…');
+}

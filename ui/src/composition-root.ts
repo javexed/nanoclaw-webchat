@@ -309,7 +309,10 @@ import { toggleThinkingExpanded } from './features/thinking.js';
 
 async function initApp() {
   const verdict = await checkAuth();
-  if (verdict === 'expired') {
+  if (verdict === 'stale') {
+    // The front door's token lapsed and would not renew: the banner offers its sign-in.
+    enterAuthedApp();
+  } else if (verdict === 'expired') {
     // The page came from the cache while the front door's session had ended: say so, and sign in.
     enterAuthedApp();
     void checkSessionExpired();

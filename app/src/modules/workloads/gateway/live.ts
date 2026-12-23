@@ -17,7 +17,8 @@ import { keepRelays, relayFor } from './relay.js';
 
 export async function siteFor(route: AppRoute): Promise<GatewaySite | null> {
   const kind = publishingRoute(route.kind);
-  if (!kind || !(await kind.enabled().catch(() => false))) return null;
+  // A route with its own edge (/apps/) is never a Caddy site here.
+  if (!kind || kind.ownEdge || !(await kind.enabled().catch(() => false))) return null;
   const w = await getWorkload(route.workloadId);
   // A sleeping stack stays served: the gateway's check wakes it (sleep.ts).
   const asleep = w?.state === 'stopped' && w.asleepAt !== null;

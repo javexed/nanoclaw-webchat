@@ -20,6 +20,7 @@ import {
   oidcLoginEnabled,
   oidcUserId,
   tailscaleIdentityOf,
+  viaTrustedProxy,
   type AuthResult,
 } from '../auth.js';
 import {
@@ -40,6 +41,7 @@ import {
   createSigninSession,
   deleteSigninSession,
   linkIdentities,
+  lookupSigninSession,
   linkRefusalMessage,
   listLinks,
   resolveLinkedUserId,
@@ -47,6 +49,9 @@ import {
   sessionTokenFromCookie,
   unlinkIdentity,
 } from '../signins.js';
+import { endAppTokensFor } from '../gateway/app-token.js';
+import { clearJarsForUser } from '../gateway/cookie-jar.js';
+import { appPathsEnabled } from '../gateway/paths.js';
 import { json } from './http.js';
 
 const isTls = (req: IncomingMessage): boolean => Boolean((req.socket as TLSSocket).encrypted);
@@ -87,7 +92,11 @@ export async function handlePreAuthSignin(
       }
       linkFrom = rawIdentity(auth);
     }
-    const to = beginLogin({ redirectUri: `${origin}${CALLBACK_PATH}`, linkFrom });
+    const to = beginLogin({
+      redirectUri: `${origin}${CALLBACK_PATH}`,
+      linkFrom,
+      next: url.searchParams.get('next') ?? undefined,
+    });
     const state = new URL(to).searchParams.get('state') ?? '';
     redirect(res, to, stateCookie(state, isHttpsOrigin(origin)));
     return true;
@@ -138,7 +147,7 @@ export async function handlePreAuthSignin(
       detail: { via: 'oidc', provider: oidcCfg().name, identity: signedIn },
     });
     log.info('OIDC sign-in', { identity: signedIn, linked: note === 'linked' });
-    redirect(res, backWith('signin', note), [sessionCookie(token, secure), stateCookie('', secure, 0)]);
+    redirect(res, result.next ?? backWith('signin', note), [sessionCookie(token, secure), stateCookie('', secure, 0)]);
     return true;
   }
 
@@ -147,10 +156,32 @@ export async function handlePreAuthSignin(
       json(res, 403, { error: 'Missing X-Webchat-CSRF header' });
       return true;
     }
+    // Signing out also ends the person's published-app tokens (kept in the
+    // database, so for good) and app cookies: whoever the session cookie names,
+    // and whoever this request signs in as by any other way (the front door's
+    // token or headers). A sign-out at the front door's own /.auth/logout never
+    // reaches here; app tokens then run out on their own (45 min idle, 8 h).
+    const users = new Set<string>();
     const token = sessionTokenFromCookie(req.headers.cookie);
+    if (token) {
+      const session = await lookupSigninSession(token).catch(() => null);
+      if (session) users.add(session.userId);
+    }
+    const auth = await authenticateRequest(req).catch(() => null);
+    if (auth?.ok && auth.source !== 'bearer' && auth.source !== 'localhost') users.add(auth.userId);
+    for (const u of users) {
+      await endAppTokensFor(u).catch((err) => log.warn('Sign-out: could not end app tokens', { err: String(err) }));
+      clearJarsForUser(u);
+    }
     if (token) await deleteSigninSession(token);
     res.setHeader('Set-Cookie', clearedSessionCookie(isHttpsOrigin(requestOrigin(req, isTls(req)))));
-    json(res, 200, { ok: true });
+    // Signed in at the front door (EasyAuth): its own session must end too, or
+    // the next page load signs the person straight back in.
+    const atFrontDoor =
+      appPathsEnabled() &&
+      viaTrustedProxy(req) &&
+      (!!req.headers['x-ms-token-aad-id-token'] || !!req.headers['x-ms-client-principal']);
+    json(res, 200, atFrontDoor ? { ok: true, edgeLogout: EDGE_LOGOUT } : { ok: true });
     return true;
   }
   return false;
@@ -162,6 +193,9 @@ function describeIdentity(id: string): { id: string; kind: 'tailscale' | 'oidc';
     return { id, kind: 'tailscale', label: id.slice('webchat:tailscale:'.length) };
   return { id, kind: 'oidc', label: id.slice('webchat:'.length) };
 }
+
+/** App Service's sign-out, back to the start page afterwards. */
+export const EDGE_LOGOUT = '/.auth/logout?post_logout_redirect_uri=/';
 
 const RE_LINK = /^\/api\/account\/links\/(.+)$/;
 
