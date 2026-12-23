@@ -31,6 +31,7 @@ import { workloadSetting } from './settings.js';
 import { defaultComposeProject, type Workload } from './store.js';
 import { secretEnvFor } from './secrets.js';
 import { ALIASES_KEY } from './translate.js';
+import { inspectNetwork, isLegacyNetwork, migrateLegacyNetwork, type DockerRun } from './network-migrate.js';
 
 const run = promisify(execFile);
 const MAX_OUTPUT = 20_000;
@@ -161,9 +162,10 @@ export async function foreignIndexes(node = LOCAL_NODE): Promise<Set<number>> {
 export const builtImageName = (w: Pick<Workload, 'agentGroupId' | 'name'>, service: string): string =>
   `${projectName(w)}-${service}:built`;
 
-async function createInternalNetwork(name: string, idx: number, bridge: string, node = LOCAL_NODE): Promise<void> {
+/** `docker network create …` for a workload network (worker-main.ts refuseNetworkCreate allows exactly this). */
+function networkCreateArgs(name: string, idx: number, bridge: string): string[] {
   const { subnet, ipRange, gateway } = subnetFor(idx);
-  await dockerOn(node, [
+  return [
     'network',
     'create',
     '--internal',
@@ -179,7 +181,11 @@ async function createInternalNetwork(name: string, idx: number, bridge: string, 
     '--label',
     `nanoclaw-workloads=${INSTALL_SLUG}`,
     name,
-  ]);
+  ];
+}
+
+async function createInternalNetwork(name: string, idx: number, bridge: string, node = LOCAL_NODE): Promise<void> {
+  await dockerOn(node, networkCreateArgs(name, idx, bridge));
 }
 
 /** The bridge and host address a network actually uses, or null when it does not exist. */
@@ -213,12 +219,49 @@ export async function ensureNetwork(idx: number, node = LOCAL_NODE): Promise<str
     await createInternalNetwork(name, idx, bridgeName(idx), node);
     log.info('Workload network created', { network: name, subnet: subnetFor(idx).subnet, node });
   } else if (!shaped(info, idx, bridgeName(idx))) {
+    // Ours, made before bridges were named: made again in the expected shape, its containers kept.
+    if (node === LOCAL_NODE && (await remakeIfLegacy(idx))) return name;
     // The host rules match the bridge name: a network under any other name, or not internal, is unprotected.
     throw new Error(
       `workload network ${name} is not the internal network on bridge ${bridgeName(idx)} NanoClaw expects: remove it so NanoClaw recreates it`,
     );
   }
   return name;
+}
+
+const dockerHere: DockerRun = async (args) =>
+  (await run(CONTAINER_RUNTIME_BIN, args, { env: dockerEnv(), maxBuffer: 16 * 1024 * 1024 })).stdout.trim();
+
+/** One network index here: remade when it is ours in the legacy shape (network-migrate.ts). */
+export async function remakeIfLegacy(idx: number, docker: DockerRun = dockerHere): Promise<boolean> {
+  const name = networkName(idx);
+  const n = await inspectNetwork(docker, name);
+  if (!n || !isLegacyNetwork(n, idx, INSTALL_SLUG)) return false;
+  await migrateLegacyNetwork(docker, name, idx, async () => {
+    await docker(networkCreateArgs(name, idx, bridgeName(idx)));
+  });
+  return true;
+}
+
+/** Every legacy network of this install here, once after a start (reconcile.ts). */
+export async function remakeLegacyNetworks(docker: DockerRun = dockerHere): Promise<string[]> {
+  const prefix = `nc-wl-${INSTALL_SLUG}-`;
+  const names = (
+    await docker(['network', 'ls', '--filter', `label=nanoclaw-workloads=${INSTALL_SLUG}`, '--format', '{{.Name}}'])
+  )
+    .split('\n')
+    .map((s) => s.trim())
+    .filter((s) => s.startsWith(prefix) && /^\d+$/.test(s.slice(prefix.length)));
+  const done: string[] = [];
+  for (const name of names) {
+    const idx = Number(name.slice(prefix.length));
+    try {
+      if (await remakeIfLegacy(idx, docker)) done.push(name);
+    } catch (err) {
+      log.warn('Workload network not remade', { network: name, err: String(err).slice(0, 300) });
+    }
+  }
+  return done;
 }
 
 export async function ensureProbeNetwork(idx: number): Promise<string> {

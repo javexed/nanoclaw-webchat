@@ -30,7 +30,7 @@ import { backupRoot, backupWorkload, listBackups, removeBackups, stampTime } fro
 import { deployInFlight, extendWorkload, parsePs, serviceImages, stopWorkload } from './control.js';
 import { diskLevel, gb, measureDisk, recordUsage, type DiskLevel } from './disk.js';
 import { isLinked } from '../machines/links.js';
-import { compose, joinAgentContainers, LOCAL_NODE, workDir } from './docker.js';
+import { compose, joinAgentContainers, LOCAL_NODE, remakeLegacyNetworks, workDir } from './docker.js';
 import { dayText, notifyWorkloadAgent } from './notify.js';
 import { lastOpened, USED_WITHIN_MS } from './opened.js';
 import { preflightDue, runPreflight, type PreflightResult } from './preflight.js';
@@ -47,6 +47,7 @@ export const EXPIRY_NOTICE_MS = 3 * 86_400_000;
 let last = 0;
 let lastDisk = 0;
 let backingUp = false;
+let networksChecked = false;
 const told = new Map<string, DiskLevel>();
 
 /** Night-time on this host (local 01:00–05:59), when a short pause hurts least. */
@@ -63,6 +64,8 @@ export interface ReconcileDeps {
   workers: (now: number) => Promise<void>;
   /** Runtime egress listeners in line with what runs (egress.ts); left out in tests that do not need it. */
   egress?: () => Promise<void>;
+  /** Remake networks made before bridges were named (network-migrate.ts); once per start. */
+  legacyNetworks?: () => Promise<string[]>;
 }
 
 const defaults: ReconcileDeps = {
@@ -75,6 +78,7 @@ const defaults: ReconcileDeps = {
   backup: backupWorkload,
   workers: (now) => reconcileWorkerIsolation(now),
   egress: () => syncWorkloadEgress(),
+  legacyNetworks: () => remakeLegacyNetworks(),
 };
 
 /** Stop every running stack on this host: it is reachable from workload networks. */
@@ -146,6 +150,15 @@ async function nightlyBackups(now: Date, deps: ReconcileDeps): Promise<void> {
 }
 
 export async function reconcileWorkloads(now = Date.now(), deps: ReconcileDeps = defaults): Promise<void> {
+  // First, so the preflight and the host rules see every network on its named bridge.
+  if (!networksChecked && deps.legacyNetworks) {
+    networksChecked = true;
+    const remade = await deps.legacyNetworks().catch((err) => {
+      log.warn('Workload networks not checked', { err: String(err).slice(0, 200) });
+      return [];
+    });
+    if (remade.length) log.info('Workload networks remade with their bridge names', { networks: remade });
+  }
   if (preflightDue(now)) {
     const pre = await deps.preflight();
     if (pre.isolationOpen) await stopAllRunning(deps);
