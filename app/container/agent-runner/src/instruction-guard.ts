@@ -215,18 +215,34 @@ function nestedEntries(root: string): string[] {
 
 function observeNested(root: string): Observed {
   const files: Record<string, string> = {};
+  const distinct = new Set<string>();
   let bytes = 0;
   for (const rel of nestedEntries(root)) {
     const st = lstatOrNull(path.join(root, rel));
     if (!st?.isFile()) return { kind: 'foreign', detail: `${rel} is not a regular file` };
-    bytes += st.size;
+    const text = fs.readFileSync(path.join(root, rel), 'utf-8');
+    files[rel] = text;
+    // Copies of one text (a repo's CLAUDE.md in each checkout) count once.
+    if (distinct.has(text)) continue;
+    distinct.add(text);
+    bytes += Buffer.byteLength(text);
     if (bytes > MAX_BYTES) return { kind: 'foreign', detail: 'too large' };
-    files[rel] = fs.readFileSync(path.join(root, rel), 'utf-8');
   }
   return { kind: 'content', content: encodeTree(files) };
 }
 
+/**
+ * Nested instruction files compare by the texts they hold, not where: a copy
+ * of approved text in another folder (a repo's own CLAUDE.md in a new
+ * checkout) is no change; new text, or the last copy of an approved one
+ * gone, is. Keep in step with comparable() in the host's store.ts.
+ */
+export function nestedTexts(content: string | null): string {
+  return JSON.stringify([...new Set(Object.values(decodeTree(content)))].sort());
+}
+
 function same(entry: Entry, seen: string | null): boolean {
+  if (entry.kind === 'nested') return nestedTexts(seen) === nestedTexts(entry.content);
   if (entry.kind !== 'file') return encodeTree(decodeTree(seen)) === encodeTree(decodeTree(entry.content));
   if (entry.settings === 'claude') return comparableSettings(seen) === comparableSettings(entry.content);
   return seen === entry.content;
@@ -243,8 +259,13 @@ function restore(entry: Entry): void {
   if (entry.kind === 'nested') {
     // Only the instruction files: the folder is the agent's whole project.
     const approved = decodeTree(entry.content);
+    const texts = new Set(Object.values(approved));
     for (const rel of nestedEntries(entry.path)) {
-      if (!(rel in approved)) fs.rmSync(path.join(entry.path, rel), { force: true });
+      if (rel in approved) continue;
+      // A copy of approved text stays wherever it is; anything else goes.
+      const full = path.join(entry.path, rel);
+      if (lstatOrNull(full)?.isFile() && texts.has(fs.readFileSync(full, 'utf-8'))) continue;
+      fs.rmSync(full, { force: true });
     }
     for (const [rel, text] of Object.entries(approved)) {
       const target = path.join(entry.path, rel);
