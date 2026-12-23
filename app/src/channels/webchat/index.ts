@@ -28,6 +28,7 @@ import {
   registerSessionPrepareHook,
 } from '../../seam/index.js';
 import { registerA2aRouteObserver } from '../../seam/index.js';
+import { queueRateLimitResume } from './rate-limit-resume.js';
 import { classifierParamsForModel, openCodeSpawnEnv, refreshRemoteModelSettings } from './models.js';
 import { stagedEnv } from './staged-env.js';
 import { registerChannelAdapter } from '../channel-registry.js';
@@ -91,7 +92,7 @@ import { buildApprovalTriageView, maybePrejudgeApproval } from '../../modules/ap
 import { approveAdminModelSwitch, noteHumanMessage } from './admin-model-switch.js';
 import { startReconcileLoop, stopReconcileLoop } from './reconcile.js';
 import { deliveryKey, storeAgentDelivery } from './agent-delivery.js';
-import { autoScheduleLimitRetry, limitResetsAtOf, setLimitRetryInbound } from './limit-retry.js';
+import { autoScheduleLimitRetry, limitResetsAtOf, limitRetryPending, setLimitRetryInbound } from './limit-retry.js';
 import { replyPreviewFrame } from './reply-preview.js';
 import { servedModelOf } from './served-model.js';
 import { failureNoticeText, recordTurnMessage } from './turn-traces.js';
@@ -305,6 +306,7 @@ function createAdapter(): ChannelAdapter {
       // roomId lets this reject a per-member session key masquerading as a
       // thread id (see sessionKeyToThread) instead of minting a phantom thread.
       const storeThread = await sessionKeyToThread(threadId, roomId);
+      const resetsAt = limitResetsAtOf(message.content);
       const storedMessageId = await storeAgentDelivery(server, {
         key: deliveryKey(message.senderSessionId, roomId, storeThread, message.content),
         roomId,
@@ -312,11 +314,11 @@ function createAdapter(): ChannelAdapter {
         text,
         files: message.files,
         thread: storeThread,
-        limitResetsAt: limitResetsAtOf(message.content),
+        limitResetsAt: resetsAt,
         servedModel: servedModelOf(message.content),
       });
       // A limit notice schedules its own retry; the notice offers Cancel.
-      if (storedMessageId && limitResetsAtOf(message.content) != null)
+      if (storedMessageId && resetsAt != null)
         await autoScheduleLimitRetry(roomId, storedMessageId).catch((err) =>
           log.warn('Webchat: automatic limit retry failed', { roomId, err: String(err) }),
         );
@@ -328,6 +330,20 @@ function createAdapter(): ChannelAdapter {
           failureNoticeText(message.content),
           roomId,
         ).catch((err) => log.warn('Turn trace link failed', { roomId, err: String(err) }));
+      // A rate-limit notice: resume the session after the reset, unless the
+      // thread's limit retry already re-sends a person's message then.
+      if (resetsAt != null && storedMessageId && message.senderSessionId && message.senderAgentGroupId)
+        void limitRetryPending(roomId, storeThread)
+          .then((pending) =>
+            pending
+              ? undefined
+              : queueRateLimitResume({
+                  agentGroupId: message.senderAgentGroupId!,
+                  sessionId: message.senderSessionId!,
+                  resetsAt,
+                }),
+          )
+          .catch((err) => log.warn('Rate limit: resume check failed', { roomId, err: String(err) }));
       // Loop-back fan-out: re-enter the router so other wired agents in this
       // room can react to the producer's text (matches the "agents talk in
       // the room" mental model). Guarded by:
