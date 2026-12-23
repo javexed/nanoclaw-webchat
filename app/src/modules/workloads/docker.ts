@@ -28,7 +28,7 @@ import { HELPER_IMAGE } from './images.js';
 import { buildOverride, overlappingIndexes, subnetFor, type OverrideInput } from './override.js';
 import { EGRESS_KEY } from './policy.js';
 import { workloadSetting } from './settings.js';
-import type { Workload } from './store.js';
+import { defaultComposeProject, type Workload } from './store.js';
 import { secretEnvFor } from './secrets.js';
 import { ALIASES_KEY } from './translate.js';
 
@@ -120,9 +120,13 @@ export const probeNetworkName = (): string => `nc-wl-${INSTALL_SLUG}-probe`;
 /** A stable short key for an agent group: a hash of its whole id, never a slice of it. */
 export const groupKey = (agentGroupId: string): string => sha256(agentGroupId).slice(0, 12);
 
-/** Compose project names: lowercase letters, digits, - and _. */
-export function projectName(w: Pick<Workload, 'agentGroupId' | 'name'>): string {
-  return `nc-${INSTALL_SLUG}-${groupKey(w.agentGroupId)}-${w.name}`;
+/**
+ * Compose project names: lowercase letters, digits, - and _. The one stored
+ * with the workload (store.ts compose_project: older rows keep the name their
+ * containers and volumes carry); the default for a new one otherwise.
+ */
+export function projectName(w: Pick<Workload, 'agentGroupId' | 'name'> & { composeProject?: string | null }): string {
+  return w.composeProject || defaultComposeProject(w.agentGroupId, w.name);
 }
 
 /**

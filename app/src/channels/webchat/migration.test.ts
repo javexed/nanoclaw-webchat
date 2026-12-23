@@ -170,6 +170,7 @@ describe('moduleWebchat migration', () => {
       'webchat-workload-app-route-opened',
       'webchat-workload-app-routes',
       'webchat-workload-builds',
+      'webchat-workload-compose-project',
       'webchat-workload-expiry-notice',
       'webchat-workload-moves',
       'webchat-workload-placement',

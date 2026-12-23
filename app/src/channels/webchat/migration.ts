@@ -1687,3 +1687,20 @@ export const moduleWebchatModelEffort: Migration = {
     await db.exec(`ALTER TABLE webchat_models ADD COLUMN quick_effort TEXT;`);
   },
 };
+
+/**
+ * Each workload's Docker Compose project name, kept with it
+ * (workloads/docker.ts projectName). Only the column: which name an existing
+ * stack has is read from Docker at the first sweep
+ * (workloads/compose-project.ts adoptComposeProjects); never assumed here.
+ */
+export const moduleWebchatWorkloadComposeProject: Migration = {
+  version: 249,
+  name: 'webchat-workload-compose-project',
+  async up(db) {
+    if (!(await db.hasTable('workloads'))) return;
+    const cols = await db.all<{ name: string }>("SELECT name FROM pragma_table_info('workloads')");
+    if (!cols.some((c) => c.name === 'compose_project'))
+      await db.exec('ALTER TABLE workloads ADD COLUMN compose_project TEXT');
+  },
+};

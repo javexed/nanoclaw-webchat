@@ -70,3 +70,4 @@ moduleWebchatWorkloadSleep
 moduleWebchatDropRunners
 moduleWebchatModelEffort
 moduleWebchatWorkloadMoves
+moduleWebchatWorkloadComposeProject

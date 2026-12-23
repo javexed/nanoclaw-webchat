@@ -1,6 +1,7 @@
 // Workload, network, quota, build, registry and pin rows. Mapping only: the rules live in control.ts.
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 
+import { INSTALL_SLUG } from '../../config.js';
 import { getDb, hasTable } from '../../db/connection.js';
 import type { CheckedStack, Quota } from './policy.js';
 
@@ -53,6 +54,8 @@ export interface Workload {
   restoreAskedAt: number | null;
   /** Workers that may still hold an old copy (moved away while unreachable); removed when they link again. */
   leftOn: string[];
+  /** Its Docker Compose project (docker.ts projectName); null only for rows a migration has not reached. */
+  composeProject: string | null;
   createdBy: string | null;
   createdAt: number;
   updatedAt: number;
@@ -82,6 +85,7 @@ interface Row {
   lost_at?: number | null;
   restore_asked_at?: number | null;
   left_on?: string | null;
+  compose_project?: string | null;
   created_by: string | null;
   created_at: number;
   updated_at: number;
@@ -111,6 +115,7 @@ const toWorkload = (r: Row): Workload => ({
   lostAt: r.lost_at ?? null,
   restoreAskedAt: r.restore_asked_at ?? null,
   leftOn: r.left_on ? (JSON.parse(r.left_on) as string[]) : [],
+  composeProject: r.compose_project ?? null,
   createdBy: r.created_by,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -147,6 +152,14 @@ export async function getWorkload(id: string): Promise<Workload | null> {
   return r ? toWorkload(r) : null;
 }
 
+/**
+ * The Compose project a new workload gets: a hash of its whole agent group id,
+ * never a slice of it. Kept on the row (compose_project), so a later change to
+ * this rule cannot move an existing stack to an empty project.
+ */
+export const defaultComposeProject = (agentGroupId: string, name: string): string =>
+  `nc-${INSTALL_SLUG}-${createHash('sha256').update(agentGroupId).digest('hex').slice(0, 12)}-${name}`;
+
 export async function insertWorkload(
   w: Pick<
     Workload,
@@ -157,8 +170,8 @@ export async function insertWorkload(
   const id = randomUUID();
   await getDb().run(
     `INSERT INTO workloads (id, agent_group_id, name, node, state, compose_text, stack_json, addresses_json, memory_mb, cpus,
-       approved_memory_mb, approved_cpus, approved_shape, expires_at, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, 'local', 'deploying', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       approved_memory_mb, approved_cpus, approved_shape, expires_at, created_by, created_at, updated_at, compose_project)
+     VALUES (?, ?, ?, 'local', 'deploying', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     w.agentGroupId,
     w.name,
@@ -174,6 +187,7 @@ export async function insertWorkload(
     w.createdBy,
     now,
     now,
+    defaultComposeProject(w.agentGroupId, w.name),
   );
   return (await getWorkload(id))!;
 }
