@@ -3,6 +3,7 @@
  * owner's card pins, what a redeploy may change without one, what a build is
  * held to right before it runs, and the hourly build limit.
  */
+import { createHash } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -21,6 +22,8 @@ const calls = vi.hoisted(() => ({
   tamper: null as null | ((dest: string) => void),
   onBuild: null as null | (() => Promise<void>),
   failUp: false,
+  here: new Set<string>(),
+  buildOpts: [] as Array<{ pull: boolean }>,
 }));
 
 vi.mock('../../config.js', async (orig) => ({
@@ -39,6 +42,12 @@ vi.mock('./docker.js', async (orig) => {
       if (calls.failUp && args[0] === 'up') throw new Error('container would not start');
       return '';
     },
+    // Pulled only when not here (calls.here); recorded like a Compose call.
+    pullHere: async (ref: string, force = false) => {
+      if (!force && calls.here.has(ref)) return;
+      calls.compose.push(['pull', ref, ...(force ? ['--force'] : [])]);
+      calls.here.add(ref);
+    },
     ensureNetwork: async (i: number) => `net-${i}`,
     joinAgentContainers: async () => 0,
     pruneOldImages: async () => undefined,
@@ -55,8 +64,9 @@ vi.mock('./docker.js', async (orig) => {
 vi.mock('./builder.js', async (orig) => ({
   ...(await orig<typeof import('./builder.js')>()),
   ensureBuilder: async () => ({ name: 'b', proxy: 'http://build:build@192.0.2.1:1', agentGroupId: 'ag' }),
-  buildImage: async (_b: unknown, _spec: unknown, name: string) => {
+  buildImage: async (_b: unknown, _spec: unknown, name: string, _work: string, opts: { pull?: boolean } = {}) => {
     calls.built.push(name);
+    calls.buildOpts.push({ pull: !!opts.pull });
     await calls.onBuild?.();
   },
   removeBuilder: async () => undefined,
@@ -75,7 +85,9 @@ const { runMigrations } = await import('../../db/migrations/index.js');
 const control = await import('./control.js');
 const { __setPreflightForTest } = await import('./preflight.js');
 const { builtImageName, workDir } = await import('./docker.js');
-const { listWorkloads, findWorkload, servesWhileDeploying } = await import('./store.js');
+const { listWorkloads, findWorkload, servesWhileDeploying, updateWorkload } = await import('./store.js');
+const { CARRIED_CAPS } = await import('./carried-caps.js');
+const { decodeApproved, describeShape } = await import('./shape.js');
 
 let digest = D1;
 const ids = new Set<string>();
@@ -92,6 +104,8 @@ beforeEach(async () => {
   calls.tamper = null;
   calls.onBuild = null;
   calls.failUp = false;
+  calls.here.clear();
+  calls.buildOpts = [];
   fs.rmSync(DIR, { recursive: true, force: true });
   fs.mkdirSync(path.join(DIR, 'api'), { recursive: true });
   fs.writeFileSync(path.join(DIR, 'api', 'Dockerfile'), 'FROM node:22-slim\nCOPY . .\n');
@@ -126,7 +140,7 @@ describe('deploying under an owner’s card', () => {
     const w = await control.upWorkload('ag-1', 'notes', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
     expect(w.state).toBe('running');
     expect(stackFile(w.id).services.web.image).toBe(`nginx:1.27@${D1}`);
-    expect(calls.compose).toContainEqual(['pull', '--quiet', 'web']);
+    expect(calls.compose).toContainEqual(['pull', `nginx:1.27@${D1}`]);
     expect(calls.compose).toContainEqual(['up', '-d', '--remove-orphans', '--no-build', '--pull', 'never']);
   });
 
@@ -463,5 +477,121 @@ describe('a stack holding secrets', () => {
     } finally {
       secrets.deleteAllSecrets(w.id);
     }
+  });
+});
+
+describe('stacks from before capabilities were dropped (carried-caps.ts)', () => {
+  const up = async () => {
+    const c = await control.checkWorkload('ag-1', 'notes', 'compose.yml');
+    return control.upWorkload('ag-1', 'notes', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
+  };
+  const caps = (id: string, svc: string) => stackFile(id).services[svc].cap_add;
+
+  it('a carried-over stack redeploys and starts without a card, with the eight; a new stack gets none', async () => {
+    const fresh = await up();
+    expect(caps(fresh.id, 'web')).toBeUndefined();
+    const before = fresh.approvedShape;
+    await updateWorkload(fresh.id, { carriedCaps: ['web'] });
+    const w = await control.redeployWorkload('ag-1', 'notes', 'compose.yml');
+    expect(w.state).toBe('running');
+    expect(caps(w.id, 'web')).toEqual([...CARRIED_CAPS]);
+    expect(w.approvedShape).toBe(before);
+    await control.stopWorkload('ag-1', 'notes');
+    await control.downWorkload('ag-1', 'notes');
+    expect((await control.startWorkload('ag-1', 'notes')).state).toBe('running');
+    expect(caps(w.id, 'web')).toEqual([...CARRIED_CAPS]);
+    // An unchanged up is a redeploy, no card.
+    expect(await control.withinApproval('ag-1', await control.checkWorkload('ag-1', 'notes', 'compose.yml'))).toBe(
+      true,
+    );
+  });
+
+  it('a service added later gets none; a removed one leaves the list for good', async () => {
+    const w = await up();
+    await updateWorkload(w.id, { carriedCaps: ['web'] });
+    write('services:\n  web:\n    image: nginx:1.27\n  db:\n    image: postgres:16-alpine\n');
+    const two = await up();
+    expect(caps(two.id, 'web')).toEqual([...CARRIED_CAPS]);
+    expect(caps(two.id, 'db')).toBeUndefined();
+    expect(two.carriedCaps).toEqual(['web']);
+    write('services:\n  db:\n    image: postgres:16-alpine\n');
+    expect((await up()).carriedCaps).toEqual([]);
+    write('services:\n  web:\n    image: nginx:1.27\n  db:\n    image: postgres:16-alpine\n');
+    const back = await up();
+    expect(back.carriedCaps).toEqual([]);
+    expect(caps(back.id, 'web')).toBeUndefined();
+  });
+
+  it('the card says what a carried-over service keeps', async () => {
+    const w = await up();
+    await updateWorkload(w.id, { carriedCaps: ['web'] });
+    const c = await control.checkWorkload('ag-1', 'notes', 'compose.yml');
+    const lines = describeShape(c.shape, decodeApproved(c.existing!.approvedShape), c.existing!.carriedCaps);
+    expect(lines[0]).toContain('keeps CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, NET_BIND_SERVICE, SETGID, SETUID');
+    expect(lines[0]).toContain('(carried over from before the update)');
+  });
+});
+
+describe('approvals in the old form (approval-upgrade.ts)', () => {
+  const sha12 = (v: string) => createHash('sha256').update(v).digest('hex').slice(0, 12);
+  const old = (lines: string[]) =>
+    JSON.stringify({
+      hash: sha12(lines.join('\n')),
+      services: Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf(':')), l])),
+    });
+
+  it('is rewritten once when what is on record is what was approved; the stack then starts without a card', async () => {
+    const c = await control.checkWorkload('ag-1', 'notes', 'compose.yml');
+    const w = await control.upWorkload('ag-1', 'notes', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
+    await control.stopWorkload('ag-1', 'notes');
+    await control.downWorkload('ag-1', 'notes');
+    await updateWorkload(w.id, { approvedShape: old(['web: image nginx:1.27']) });
+    expect(await control.upgradeOldApprovals()).toEqual({ upgraded: ['notes'], left: {} });
+    expect(decodeApproved((await findWorkload('ag-1', 'notes'))!.approvedShape)!.services.web.digest).toBe(D1);
+    expect((await control.startWorkload('ag-1', 'notes')).state).toBe('running');
+    expect(stackFile(w.id).services.web.image).toBe(`nginx:1.27@${D1}`);
+    // Once: nothing left in the old form.
+    expect(await control.upgradeOldApprovals()).toEqual({ upgraded: [], left: {} });
+  });
+
+  it('is left for a card when the stack or a Dockerfile changed since', async () => {
+    vi.stubEnv('NANOCLAW_WORKLOAD_CONFINED_BUILDS', '1');
+    write('services:\n  api:\n    build: { context: ./api }\n');
+    const c = await control.checkWorkload('ag-1', 'notes', 'compose.yml');
+    const w = await control.upWorkload('ag-1', 'notes', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
+    const df = fs.readFileSync(path.join(DIR, 'api', 'Dockerfile'), 'utf8');
+    await updateWorkload(w.id, { approvedShape: old([`api: build api, Dockerfile ${sha12(df)}`]) });
+    fs.writeFileSync(path.join(DIR, 'api', 'Dockerfile'), `${df}RUN true\n`);
+    const r = await control.upgradeOldApprovals();
+    expect(r.upgraded).toEqual([]);
+    expect(r.left.notes).toMatch(/changed since the approval/);
+    // Unchanged again: rewritten, with the Dockerfile's full hash.
+    fs.writeFileSync(path.join(DIR, 'api', 'Dockerfile'), df);
+    expect((await control.upgradeOldApprovals()).upgraded).toEqual(['notes']);
+    expect(decodeApproved((await findWorkload('ag-1', 'notes'))!.approvedShape)!.services.api.dockerfile).toBe(
+      createHash('sha256').update(df).digest('hex'),
+    );
+  });
+});
+
+describe('--pull (images and build bases from their registries again)', () => {
+  it('pulls an image only when it is not here, or when asked', async () => {
+    const c = await control.checkWorkload('ag-1', 'notes', 'compose.yml');
+    await control.upWorkload('ag-1', 'notes', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
+    const pulls = () => calls.compose.filter((a) => a[0] === 'pull');
+    expect(pulls()).toEqual([['pull', `nginx:1.27@${D1}`]]);
+    await control.redeployWorkload('ag-1', 'notes', 'compose.yml');
+    expect(pulls()).toHaveLength(1);
+    await control.redeployWorkload('ag-1', 'notes', 'compose.yml', { pull: true });
+    expect(pulls().at(-1)).toEqual(['pull', `nginx:1.27@${D1}`, '--force']);
+  });
+
+  it('builds from the bases the builder has unless asked', async () => {
+    vi.stubEnv('NANOCLAW_WORKLOAD_CONFINED_BUILDS', '1');
+    write('services:\n  api:\n    build: { context: ./api }\n');
+    const c = await control.checkWorkload('ag-1', 'notes', 'compose.yml');
+    await control.upWorkload('ag-1', 'notes', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
+    await control.redeployWorkload('ag-1', 'notes', 'compose.yml', { pull: true });
+    expect(calls.buildOpts).toEqual([{ pull: false }, { pull: true }]);
   });
 });

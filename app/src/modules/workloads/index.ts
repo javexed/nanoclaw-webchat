@@ -13,6 +13,7 @@ import { registerOpenViaFilter } from '../container-egress/index.js';
 import { isLinked, openWorkerTcp, whenLinked } from '../machines/links.js';
 import './cli.js';
 import { adoptComposeProjects } from './compose-project.js';
+import { scanCarriedCaps } from './carried-scan.js';
 import { tickGateway } from './gateway/index.js';
 import { tickCloudflare } from './cloudflare/index.js';
 import { tickPorts } from './port/index.js';
@@ -33,6 +34,7 @@ registerModuleSweep('workloads-reconcile', async () => {
   await adoptComposeProjects().catch((err) =>
     log.warn('Workloads: Compose project names not read', { err: String(err) }),
   );
+  await scanCarriedCaps().catch((err) => log.warn('Workloads: carried capabilities not read', { err: String(err) }));
   await reconcileWorkloads();
 });
 

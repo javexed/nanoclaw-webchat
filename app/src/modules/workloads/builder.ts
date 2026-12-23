@@ -28,7 +28,17 @@ import { CONTAINER_RUNTIME_BIN } from '../../container-runtime.js';
 import { BUILD_SESSION, registerFilteredContainer } from '../../channels/webchat/egress-filter.js';
 import { log } from '../../log.js';
 import { filterEndpointForBuilds } from '../container-egress/index.js';
-import { buildFailure, buildProgress, dockerEnv, groupKey, runHelper, sliceName, withRefusals } from './docker.js';
+import { cachedBases, forgetBases, pinFroms, readBases, resolvedBases, writeBases } from './build-bases.js';
+import {
+  buildFailure,
+  buildProgress,
+  dockerEnv,
+  groupKey,
+  pullLimitMessage,
+  runHelper,
+  sliceName,
+  withRefusals,
+} from './docker.js';
 import { BUILDKIT_IMAGE, HELPER_IMAGE } from './images.js';
 import { workloadSetting } from './settings.js';
 import { normalizeArgs } from './shape.js';
@@ -136,8 +146,10 @@ export async function ensureBuilder(agentGroupId: string): Promise<Builder> {
     await docker(['buildx', 'rm', name]).catch(() => undefined);
     await docker(['rm', '-f', name]).catch(() => undefined);
     // An older builder's cache is laid out for its own arguments: start the new one empty.
-    if (state[1] !== BUILDER_SPEC)
+    if (state[1] !== BUILDER_SPEC) {
       await docker(['volume', 'rm', builderCacheVolume(agentGroupId)]).catch(() => undefined);
+      forgetBases(name);
+    }
   }
   if (!running) {
     const image = BUILDKIT_IMAGE();
@@ -208,6 +220,7 @@ export async function removeBuilder(agentGroupId: string): Promise<void> {
   await docker(['buildx', 'rm', name]).catch(() => undefined);
   await docker(['rm', '-f', name]).catch(() => undefined);
   await docker(['volume', 'rm', builderCacheVolume(agentGroupId)]).catch(() => undefined);
+  forgetBases(name);
 }
 
 // ── the image file a build hands back ──────────────────────────────────────
@@ -284,8 +297,26 @@ export interface BuildSpec {
  * Build one service in the agent's builder and load the result under `name`
  * only. `work` is a scratch folder of NanoClaw's own (emptied first).
  */
-export async function buildImage(b: Builder, spec: BuildSpec, name: string, work: string): Promise<void> {
+export async function buildImage(
+  b: Builder,
+  spec: BuildSpec,
+  name: string,
+  work: string,
+  opts: { pull?: boolean } = {},
+): Promise<void> {
   fs.rmSync(work, { recursive: true, force: true });
+  // Bases the builder already has, by digest: no registry request (build-bases.ts). The copy is NanoClaw's own,
+  // checked against the approved Dockerfile before this.
+  const dfPath = path.join(spec.context, spec.dockerfile);
+  if (!opts.pull) {
+    const text = fs.readFileSync(dfPath, 'utf-8');
+    const du = await docker(['buildx', 'du', '--builder', b.name, '--verbose'], { maxBuffer: 32 * 1024 * 1024 }).then(
+      (r) => r.stdout,
+      () => '',
+    );
+    const pinned = pinFroms(text, { ...cachedBases(du), ...readBases(b.name) });
+    if (pinned !== text) fs.writeFileSync(dfPath, pinned);
+  }
   fs.mkdirSync(path.join(work, 'repack'), { recursive: true, mode: 0o700 });
   const archive = path.join(work, 'image.tar');
   const proxyArgs = [
@@ -300,13 +331,13 @@ export async function buildImage(b: Builder, spec: BuildSpec, name: string, work
   const started = Date.now();
   const timeoutMs = buildTimeoutMs();
   try {
-    await docker(
+    const r = await docker(
       [
         'buildx',
         'build',
         '--builder',
         b.name,
-        '--pull',
+        ...(opts.pull ? ['--pull'] : []),
         '--progress',
         'plain',
         '--file',
@@ -319,10 +350,14 @@ export async function buildImage(b: Builder, spec: BuildSpec, name: string, work
       ],
       { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 },
     );
+    const seen = resolvedBases(`${r.stdout}\n${r.stderr}`);
+    if (Object.keys(seen).length) writeBases(b.name, { ...readBases(b.name), ...seen });
   } catch (err) {
     const e = err as { stderr?: string; message?: string };
     // The failing step's own output and error (docker.ts buildFailure), not the Dockerfile echoed back.
     const text = String(e.stderr || e.message || err);
+    const limit = pullLimitMessage(text);
+    if (limit) throw new Error(`the build failed: ${limit} (a base image had to be fetched)`, { cause: err });
     // Killed at the limit: say so, or the tail reads like a failure of its own ("context canceled").
     if (Date.now() - started >= timeoutMs - 1_000) {
       // Where it stood: the step still running and the slowest finished ones (docker.ts buildProgress).

@@ -27,7 +27,14 @@ import path from 'path';
 
 import { log } from '../../log.js';
 import { backupRoot, backupWorkload, listBackups, removeBackups, stampTime } from './backup.js';
-import { deployInFlight, extendWorkload, parsePs, serviceImages, stopWorkload } from './control.js';
+import {
+  deployInFlight,
+  extendWorkload,
+  parsePs,
+  serviceImages,
+  stopWorkload,
+  upgradeOldApprovals,
+} from './control.js';
 import { diskLevel, gb, measureDisk, recordUsage, type DiskLevel } from './disk.js';
 import { isLinked } from '../machines/links.js';
 import { compose, joinAgentContainers, LOCAL_NODE, remakeLegacyNetworks, workDir } from './docker.js';
@@ -66,6 +73,8 @@ export interface ReconcileDeps {
   egress?: () => Promise<void>;
   /** Remake networks made before bridges were named (network-migrate.ts); once per start. */
   legacyNetworks?: () => Promise<string[]>;
+  /** Rewrite approvals in the old form (approval-upgrade.ts); once per start. */
+  oldApprovals?: () => Promise<unknown>;
 }
 
 const defaults: ReconcileDeps = {
@@ -79,6 +88,7 @@ const defaults: ReconcileDeps = {
   workers: (now) => reconcileWorkerIsolation(now),
   egress: () => syncWorkloadEgress(),
   legacyNetworks: () => remakeLegacyNetworks(),
+  oldApprovals: () => upgradeOldApprovals(),
 };
 
 /** Stop every running stack on this host: it is reachable from workload networks. */
@@ -158,6 +168,9 @@ export async function reconcileWorkloads(now = Date.now(), deps: ReconcileDeps =
       return [];
     });
     if (remade.length) log.info('Workload networks remade with their bridge names', { networks: remade });
+    await deps
+      .oldApprovals?.()
+      .catch((err) => log.warn('Workload approvals not checked', { err: String(err).slice(0, 200) }));
   }
   if (preflightDue(now)) {
     const pre = await deps.preflight();

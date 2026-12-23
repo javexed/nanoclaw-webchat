@@ -31,6 +31,7 @@ import { workloadSetting } from './settings.js';
 import { defaultComposeProject, type Workload } from './store.js';
 import { secretEnvFor } from './secrets.js';
 import { ALIASES_KEY } from './translate.js';
+import { withCarried } from './carried-caps.js';
 import { inspectNetwork, isLegacyNetwork, migrateLegacyNetwork, type DockerRun } from './network-migrate.js';
 
 const run = promisify(execFile);
@@ -427,7 +428,10 @@ export function writeFiles(
     // Runtime egress is NanoClaw's to set up (the override's proxy settings), never Compose's to read.
     const { build: _b, image: _i, [ALIASES_KEY]: names, [EGRESS_KEY]: _e, ...rest } = svc;
     if (!images[name]) throw new Error(`${name}: no image to run`);
-    services[name] = { ...escapeInterpolation(rest), image: images[name] };
+    // A service that ran before capabilities were dropped keeps the ones it needs (carried-caps.ts).
+    const { cap_add: capAdd, ...others } = rest;
+    const caps = withCarried(capAdd, (w.carriedCaps ?? []).includes(name));
+    services[name] = { ...escapeInterpolation(others), ...(caps ? { cap_add: caps } : {}), image: images[name] };
     if (Array.isArray(names) && names.length) aliases[name] = names.map(String);
   }
   const stackFile = path.join(dir, 'stack.yml');
@@ -565,6 +569,61 @@ export async function compose(w: Workload, args: string[], timeoutMs = 600_000):
  * multi-platform image), from the registry, without pulling. A reference that
  * already names a digest is its own answer.
  */
+/** Docker Hub's anonymous pull limit, in plain words, when `text` is its refusal; else null. */
+export function pullLimitMessage(text: string): string | null {
+  return /429 Too Many Requests|toomanyrequests/i.test(text)
+    ? "Docker Hub's pull limit is used up; try again within the hour"
+    : null;
+}
+
+/** A reference as the registry knows it: `node:20` → `docker.io/library/node:20`. Pure. */
+export function normalizeRef(ref: string): string {
+  const [name, digest] = ref.split('@');
+  const parts = name.split('/');
+  const hasHost = parts.length > 1 && (/[.:]/.test(parts[0]) || parts[0] === 'localhost');
+  let full = hasHost ? name : parts.length === 1 ? `docker.io/library/${name}` : `docker.io/${name}`;
+  if (!digest && !/:[^/]+$/.test(full)) full += ':latest';
+  return digest ? `${full}@${digest}` : full;
+}
+
+/** The digest an image here was pulled by (its repository's), or null when it is not here. */
+export async function localDigest(ref: string): Promise<string | null> {
+  const pinned = /@(sha256:[a-f0-9]{64})$/.exec(ref);
+  if (pinned) return (await imageHere(ref)) ? pinned[1] : null;
+  const out = await dockerOn(LOCAL_NODE, ['image', 'inspect', ref, '--format', '{{json .RepoDigests}}']).then(
+    (r) => r.stdout.trim(),
+    () => '',
+  );
+  if (!out) return null;
+  const repo = normalizeRef(ref).replace(/:[^/:]+$/, '');
+  for (const d of (JSON.parse(out) as string[] | null) ?? []) {
+    const [r, digest] = d.split('@');
+    if (digest && /^sha256:[a-f0-9]{64}$/.test(digest) && normalizeRef(`${r}:x`).replace(/:x$/, '') === repo)
+      return digest;
+  }
+  return null;
+}
+
+/** Is this image (by tag or digest) here? */
+export const imageHere = (ref: string): Promise<boolean> =>
+  dockerOn(LOCAL_NODE, ['image', 'inspect', '--format', '{{.Id}}', ref]).then(
+    () => true,
+    () => false,
+  );
+
+/**
+ * A tag's digest: the copy here first (no registry request), else the
+ * registry. `pull`: always the registry (an owner or agent asked for fresh
+ * images).
+ */
+export async function resolveLocalFirst(ref: string, pull = false): Promise<string> {
+  if (!pull) {
+    const here = await localDigest(ref);
+    if (here) return here;
+  }
+  return resolveDigest(ref);
+}
+
 export async function resolveDigest(ref: string): Promise<string> {
   const pinned = /@(sha256:[a-f0-9]{64})$/.exec(ref);
   if (pinned) return pinned[1];
@@ -579,6 +638,8 @@ export async function resolveDigest(ref: string): Promise<string> {
     return digest;
   } catch (err) {
     const e = err as { stderr?: string; message?: string };
+    const limit = pullLimitMessage(String(e.stderr || e.message || err));
+    if (limit) throw new Error(`cannot look up image ${ref}: ${limit}`, { cause: err });
     throw new Error(
       `cannot find image ${ref} in its registry (only public images can be used): ${String(e.stderr || e.message || err)
         .trim()
@@ -644,9 +705,43 @@ export async function sizeWorkerSlice(node: string, share: { memMb: number; cpus
 export const pulledImageName = (w: Pick<Workload, 'agentGroupId' | 'name'>, service: string): string =>
   `${projectName(w)}-${service}:pulled`;
 
-/** Pull an image reference here (a digest-pinned one: what was approved). */
-export async function pullHere(ref: string): Promise<void> {
-  await dockerOn(LOCAL_NODE, ['pull', '--quiet', ref], { timeoutMs: 1_200_000 });
+/**
+ * Remove the images NanoClaw named for this workload here: each built
+ * service's `:built` image and each service's `:pulled` tag (a stack on a
+ * worker). Exact names from its own stack, never a pattern; a base or shared
+ * image only loses that tag. One still in use, or already gone, is left.
+ */
+export async function removeOwnImages(
+  w: Pick<Workload, 'agentGroupId' | 'name' | 'stack'> & { composeProject?: string | null },
+  docker: DockerRun = dockerHere,
+): Promise<string[]> {
+  const names = Object.entries(w.stack.compose.services).flatMap(([n, svc]) => [
+    ...(svc.build !== undefined ? [builtImageName(w, n)] : []),
+    pulledImageName(w, n),
+  ]);
+  const removed: string[] = [];
+  for (const ref of names) {
+    const here = await docker(['image', 'inspect', '--format', '{{.Id}}', ref]).then(
+      () => true,
+      () => false,
+    );
+    if (!here) continue;
+    await docker(['image', 'rm', ref]).then(
+      () => removed.push(ref),
+      (err: unknown) => log.warn('Workload image not removed', { image: ref, err: String(err).slice(0, 200) }),
+    );
+  }
+  return removed;
+}
+
+/** Pull an image here, unless it is here already (`force`: pull anyway). */
+export async function pullHere(ref: string, force = false): Promise<void> {
+  if (!force && (await imageHere(ref))) return;
+  await dockerOn(LOCAL_NODE, ['pull', '--quiet', ref], { timeoutMs: 1_200_000 }).catch((err: unknown) => {
+    const e = err as { stderr?: string; message?: string };
+    const limit = pullLimitMessage(String(e.stderr || e.message || err));
+    throw limit ? new Error(`cannot pull ${ref}: ${limit}`, { cause: err }) : err;
+  });
 }
 
 /** Tag an image here under another name (the name a worker gets it as). */

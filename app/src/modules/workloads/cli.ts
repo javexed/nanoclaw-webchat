@@ -71,6 +71,7 @@ import {
 } from './publish.js';
 import { dayText } from './notify.js';
 import { isRouteKind, ROUTE_KIND_WORDS } from './gateway/publishing.js';
+import { CARRIED_CAPS } from './carried-caps.js';
 import { describeShape, decodeApproved } from './shape.js';
 import { deleteSecret, hasSecrets, maskSecrets, secretNames, secretValues, setSecret } from './secrets.js';
 import { sleepAfterH } from './sleep.js';
@@ -151,6 +152,10 @@ const view = (w: Workload, open?: string) => ({
   approved: `${w.approvedMemoryMb} MB / ${w.approvedCpus} CPUs`,
   expires: w.expiresAt ? new Date(w.expiresAt).toISOString().slice(0, 10) : null,
   secrets: secretNames(w.id).map((x) => x.name),
+  // Services that keep the capabilities they ran with before the update (carried-caps.ts).
+  ...(w.carriedCaps?.length
+    ? { capabilities_carried_over: Object.fromEntries(w.carriedCaps.map((n) => [n, CARRIED_CAPS])) }
+    : {}),
   error: w.lastError,
 });
 
@@ -250,6 +255,14 @@ const GROUP = {
   description: 'Agent group id (host only; inside a container it is always your own).',
 };
 const NAME = { name: 'name', type: 'string' as const, description: 'Workload name.', required: true };
+const PULL = {
+  name: 'pull',
+  type: 'boolean' as const,
+  description: 'Fetch images and build bases from their registries again (default: use the copies already here).',
+  default: false,
+};
+const pullOf = (args: Record<string, unknown>): { pull: boolean } => ({ pull: args.pull === true });
+
 const FILE = {
   name: 'file',
   type: 'string' as const,
@@ -373,6 +386,7 @@ registerResource({
           type: 'string',
           description: 'With --publish: the app’s name in its address (default: the workload’s name).',
         },
+        PULL,
         { name: 'approved', type: 'string', description: 'Set by NanoClaw on the approval card; leave out.' },
         { name: 'hostname', type: 'string', description: 'Set by NanoClaw on the approval card; leave out.' },
         { name: 'ticket', type: 'string', description: 'Set by NanoClaw on the approval card; leave out.' },
@@ -390,7 +404,7 @@ registerResource({
         if (pub && !isRouteKind(pub.route)) throw new Error(`--publish must be ${ROUTE_KIND_WORDS}`);
         // The route first: with it off there is nothing to card, and the agent hears how to deploy only.
         const route = pub ? await pickRoute(pub.route).catch((err: unknown) => Promise.reject(deployOnly(err))) : null;
-        const c = await checkWorkload(g, name, str(args.file, 'file'));
+        const c = await checkWorkload(g, name, str(args.file, 'file'), null, pullOf(args));
         // Nothing here needs an owner: redeploy now and answer with the result,
         // with no card. redeploy runs its own checks again (shape, size, builds),
         // so this does nothing \`ncl workloads redeploy\` would not. --publish
@@ -398,16 +412,22 @@ registerResource({
         if (!pub && (await withinApproval(g, c))) {
           if (ctx.caller === 'agent')
             return {
-              done: await deployInBackground(ctx, name, await prepareRedeploy(g, name, str(args.file, 'file'))),
+              done: await deployInBackground(
+                ctx,
+                name,
+                await prepareRedeploy(g, name, str(args.file, 'file'), pullOf(args)),
+              ),
             };
-          return { done: { ...view(await redeployWorkload(g, name, str(args.file, 'file'))), redeployed: true } };
+          return {
+            done: { ...view(await redeployWorkload(g, name, str(args.file, 'file'), pullOf(args))), redeployed: true },
+          };
         }
         const size = (mb: number, cpus: number): string => `${gbText(mb)} memory, ${cpus} CPU`;
         const now = size(c.stack.total.memoryMb, c.stack.total.cpus);
         const was = c.existing ? size(c.existing.approvedMemoryMb, c.existing.approvedCpus) : null;
         const runs = [
           'Runs:',
-          ...describeShape(c.shape, decodeApproved(c.existing?.approvedShape ?? null)),
+          ...describeShape(c.shape, decodeApproved(c.existing?.approvedShape ?? null), c.existing?.carriedCaps ?? []),
           `Size: ${was && was !== now ? `${was} → ${now}` : now}`,
           ...(c.existing
             ? []
@@ -463,6 +483,7 @@ registerResource({
           agent ? `agent:${ctx.agentGroupId}` : 'host',
           // An agent's up only runs from a card, which always pins.
           agent ? String(args.approved ?? '') : (args.approved as string | undefined),
+          pullOf(args),
         );
         // A redeploy that failed leaves the previous version running, with the error: nothing new to publish.
         if (!pub || w.state !== 'running' || w.lastError) return view(w);
@@ -484,12 +505,17 @@ registerResource({
       access: 'open',
       description:
         'Deploy a changed stack within its approved size and images (no approval needed). Builds run in the background; the result comes as a message.',
-      args: [GROUP, NAME, FILE],
+      args: [GROUP, NAME, FILE, PULL],
       handler: async (args, ctx) => {
         const group = groupOf(args, ctx);
         const name = str(args.name, 'name');
-        if (ctx.caller !== 'agent') return view(await redeployWorkload(group, name, str(args.file, 'file')));
-        return await deployInBackground(ctx, name, await prepareRedeploy(group, name, str(args.file, 'file')));
+        if (ctx.caller !== 'agent')
+          return view(await redeployWorkload(group, name, str(args.file, 'file'), pullOf(args)));
+        return await deployInBackground(
+          ctx,
+          name,
+          await prepareRedeploy(group, name, str(args.file, 'file'), pullOf(args)),
+        );
       },
     },
     ps: {

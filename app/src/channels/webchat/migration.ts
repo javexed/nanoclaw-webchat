@@ -1704,3 +1704,22 @@ export const moduleWebchatWorkloadComposeProject: Migration = {
       await db.exec('ALTER TABLE workloads ADD COLUMN compose_project TEXT');
   },
 };
+
+/**
+ * Which services keep the capabilities ordinary images need
+ * (modules/workloads/carried-caps.ts). Only the column: existing rows stay
+ * NULL, "not checked", and a service is carried only when Docker shows its
+ * container actually ran with Docker's default capabilities, not
+ * cap_drop: ALL (modules/workloads/carried-scan.ts). On an install that always
+ * dropped them, nothing is carried.
+ */
+export const moduleWebchatWorkloadCarriedCaps: Migration = {
+  version: 251,
+  name: 'webchat-workload-carried-caps',
+  async up(db) {
+    if (!(await db.hasTable('workloads'))) return;
+    const cols = await db.all<{ name: string }>("SELECT name FROM pragma_table_info('workloads')");
+    if (!cols.some((c) => c.name === 'carried_caps'))
+      await db.exec('ALTER TABLE workloads ADD COLUMN carried_caps TEXT');
+  },
+};

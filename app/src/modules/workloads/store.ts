@@ -56,6 +56,12 @@ export interface Workload {
   leftOn: string[];
   /** Its Docker Compose project (docker.ts projectName); null only for rows a migration has not reached. */
   composeProject: string | null;
+  /**
+   * Services that ran before NanoClaw dropped capabilities: each keeps the
+   * ones ordinary images need (carried-caps.ts), without asking. Empty for
+   * stacks made since, and a service added later never joins it.
+   */
+  carriedCaps: string[];
   createdBy: string | null;
   createdAt: number;
   updatedAt: number;
@@ -86,6 +92,7 @@ interface Row {
   restore_asked_at?: number | null;
   left_on?: string | null;
   compose_project?: string | null;
+  carried_caps?: string | null;
   created_by: string | null;
   created_at: number;
   updated_at: number;
@@ -116,6 +123,7 @@ const toWorkload = (r: Row): Workload => ({
   restoreAskedAt: r.restore_asked_at ?? null,
   leftOn: r.left_on ? (JSON.parse(r.left_on) as string[]) : [],
   composeProject: r.compose_project ?? null,
+  carriedCaps: r.carried_caps ? (JSON.parse(r.carried_caps) as string[]) : [],
   createdBy: r.created_by,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -170,8 +178,9 @@ export async function insertWorkload(
   const id = randomUUID();
   await getDb().run(
     `INSERT INTO workloads (id, agent_group_id, name, node, state, compose_text, stack_json, addresses_json, memory_mb, cpus,
-       approved_memory_mb, approved_cpus, approved_shape, expires_at, created_by, created_at, updated_at, compose_project)
-     VALUES (?, ?, ?, 'local', 'deploying', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       approved_memory_mb, approved_cpus, approved_shape, expires_at, created_by, created_at, updated_at, compose_project,
+       carried_caps)
+     VALUES (?, ?, ?, 'local', 'deploying', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')`,
     id,
     w.agentGroupId,
     w.name,
@@ -215,6 +224,7 @@ export async function updateWorkload(
       | 'lostAt'
       | 'restoreAskedAt'
       | 'leftOn'
+      | 'carriedCaps'
     >
   >,
   now = Date.now(),
@@ -247,6 +257,9 @@ export async function updateWorkload(
   if ('lostAt' in patch) put('lost_at', patch.lostAt);
   if ('restoreAskedAt' in patch) put('restore_asked_at', patch.restoreAskedAt);
   if (patch.leftOn !== undefined) put('left_on', patch.leftOn.length ? JSON.stringify(patch.leftOn) : null);
+  if (patch.carriedCaps !== undefined)
+    // Never NULL again: NULL means not yet checked (carried-scan.ts).
+    put('carried_caps', JSON.stringify(patch.carriedCaps));
   put('updated_at', now);
   args.push(id);
   await getDb().run(`UPDATE workloads SET ${sets.join(', ')} WHERE id = ?`, ...args);

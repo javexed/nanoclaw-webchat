@@ -71,3 +71,4 @@ moduleWebchatDropRunners
 moduleWebchatModelEffort
 moduleWebchatWorkloadMoves
 moduleWebchatWorkloadComposeProject
+moduleWebchatWorkloadCarriedCaps

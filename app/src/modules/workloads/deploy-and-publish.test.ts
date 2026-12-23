@@ -33,6 +33,7 @@ vi.mock('./docker.js', async (orig) => ({
   joinAgentContainers: async () => 0,
   pruneOldImages: async () => undefined,
   refuseReservedImageLabels: async () => undefined,
+  pullHere: async () => undefined,
   sliceStatus: async () => ({ ok: true, memoryMaxMb: 16384 }),
 }));
 
