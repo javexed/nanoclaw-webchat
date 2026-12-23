@@ -272,6 +272,7 @@ import {
   probeTailscaleHealth,
   requiresExplicitAuth,
   setServeListenerPort,
+  viaTrustedProxy,
   warnIfAutoProxyTrust,
 } from './auth.js';
 import { pendingServeMigration, servePortFor, tailnetUrlForPort } from './tailscale-serve.js';
@@ -337,7 +338,7 @@ import { REJECT_WITH_REASON_VALUE } from '../../modules/approvals/primitive.js';
 import { resendExpiredApproval } from '../../modules/approvals/resend.js';
 import { canResendApproval, markNoticeResent } from './inroom-approvals.js';
 import { listRegisteredApprovalActions } from '../../seam/index.js';
-import { actionAllowed, hostAllowed } from './request-guard.js';
+import { actionAllowed, apiReadAllowed, hostAllowed, nonCanonicalPath } from './request-guard.js';
 import { maybeHandleTts, ttsEndpoint } from './tts.js';
 import {
   DEFAULT_CLEANUP_PROMPT,
@@ -455,6 +456,7 @@ import {
   rPublishingWorkloadsPut,
 } from './server/routes-workloads.js';
 import { handleAccountRoutes, handlePreAuthSignin } from './server/routes-signin.js';
+import { appPathsEnabled, handleAppEntry, handleAppPath } from './gateway/paths.js';
 import {
   rScalingCapPut,
   rScalingDrainPost,
@@ -705,12 +707,88 @@ async function tailnetUrlFor(req: IncomingMessage): Promise<string | null> {
 }
 
 /**
+ * NanoClaw's own Content-Security-Policy while /apps/ is on. This is a chat app rendering
+ * LLM/markdown output, so even if the DOMPurify sanitizer is ever bypassed,
+ * injected <script>/handlers/eval must not run. Published apps are served on
+ * this same origin (/apps/…), so 'self' would also allow THEIR files as
+ * NanoClaw's scripts, styles and fetch targets: every source that can run
+ * code or carry data names NanoClaw's own paths on this host instead.
+ *
+ * Sources carry no scheme: on an https page they match https and wss (and an
+ * http page http/ws), so they hold behind a TLS-terminating proxy. The host is
+ * the one the browser used (Host, or the trusted proxy's X-Forwarded-Host);
+ * hostAllowed has already accepted both. Images, fonts and media keep 'self':
+ * they cannot run code. style-src keeps 'unsafe-inline' for inline style=
+ * attributes and el.style assignments. connect-src also allows the two
+ * /generate_204 probes the connection-lost banner uses (no-cors, never read).
+ */
+const NANOCLAW_SCRIPTS = [
+  '/app.js',
+  '/vue.runtime.min.js',
+  '/marked.min.js',
+  '/dompurify.min.js',
+  '/mermaid.min.js',
+  '/pcm-worklet.js',
+];
+/** The web app's own images (app/public/webchat/). */
+const STATIC_IMAGES = [
+  '/logo-light.svg',
+  '/logo-dark.svg',
+  '/favicon.ico',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png',
+];
+/**
  * The page's outside reachability probe (ui/src/core/ws.ts probeInternet):
  * off unless WEBCHAT_INTERNET_PROBE=1; without it the page asks only
  * NanoClaw's own /health, and these hosts are not in connect-src.
  */
 const internetProbe = (env: NodeJS.ProcessEnv = process.env): boolean => env.WEBCHAT_INTERNET_PROBE === '1';
 const PROBE_HOSTS = 'https://derp1.tailscale.com https://www.gstatic.com';
+const CONNECT_PATHS = ['/api/', '/ws', '/health', '/auth/', '/.auth/'];
+const HOST_SOURCE = /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::\d{1,5})?$/;
+
+function cspHosts(req: IncomingMessage): string[] {
+  const out = new Set<string>();
+  const add = (v: string | string[] | undefined) => {
+    const h = String(Array.isArray(v) ? v[0] : (v ?? ''))
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (HOST_SOURCE.test(h)) out.add(h);
+  };
+  add(req.headers.host);
+  if (viaTrustedProxy(req)) add(req.headers['x-forwarded-host']);
+  return [...out];
+}
+
+function nanoclawCsp(req: IncomingMessage): string {
+  const hosts = cspHosts(req);
+  const at = (paths: string[]) => hosts.flatMap((h) => paths.map((p) => `${h}${p}`)).join(' ') || "'none'";
+  return [
+    "default-src 'none'",
+    `script-src ${at(NANOCLAW_SCRIPTS)}`,
+    `worker-src ${at(['/sw.js', '/pcm-worklet.js'])}`,
+    `style-src ${at(['/style.css'])} 'unsafe-inline'`,
+    // Not 'self': /apps/ (a published app, under NanoClaw's host) is no image source.
+    `img-src ${at(['/api/', ...STATIC_IMAGES])} data: blob:`,
+    // A source without a scheme never matches ws:/wss: (CSP3 matches it only
+    // against the page's own scheme and its https upgrade): the socket path
+    // is named with both socket schemes.
+    `connect-src ${at(CONNECT_PATHS)} ${hosts.flatMap((h) => [`ws://${h}/ws`, `wss://${h}/ws`]).join(' ')}${internetProbe() ? ` ${PROBE_HOSTS}` : ''}`,
+    "font-src 'self'",
+    // <audio>/Audio() playback of the blob: URL the TTS feature builds from /api/tts.
+    "media-src 'self' blob:",
+    `manifest-src ${at(['/manifest.json'])}`,
+    "object-src 'none'",
+    "base-uri 'none'",
+    // The attachment drawer frames NanoClaw's own files (HTML in a sandbox, PDFs); nothing else.
+    `frame-src ${at(['/api/files/'])}`,
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+  ].join('; ');
+}
 
 async function handleHttp(
   req: IncomingMessage,
@@ -718,7 +796,15 @@ async function handleHttp(
   hooks: WebchatServerHooks,
   publicDir: string,
 ): Promise<void> {
-  // Before anything else: a request addressed to a name that isn't this
+  // With /apps/ on, before anything else: one spelling per path (request-guard.ts). The front
+  // door matches raw paths; resolving `..` or `%2e` here would let a path it
+  // let through unsigned (/apps/…) reach another route.
+  if (appPathsEnabled() && nonCanonicalPath(req.url ?? '/')) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad path\n');
+    return;
+  }
+  // Then: a request addressed to a name that isn't this
   // server's is a rebound DNS name (request-guard.ts). /health stays open for
   // load balancers that probe by address.
   if (!(req.url ?? '').startsWith('/health') && !(await hostAllowed(req))) {
@@ -726,6 +812,11 @@ async function handleHttp(
     res.end('This server does not answer to that host name. Add it to WEBCHAT_ALLOWED_HOSTS.\n');
     return;
   }
+  // Published apps on this host's own address (gateway/paths.ts). Ahead of
+  // everything else: their own token is their only credential, their pages
+  // are opaque (Origin: null), and nothing of NanoClaw's applies to them.
+  if (appPathsEnabled() && (await handleAppPath(req, res))) return;
+  if (appPathsEnabled() && (await handleAppEntry(req, res))) return;
   // No service worker but NanoClaw's own: a script anywhere else (an upload
   // under /api/files, say) never becomes one, whoever's page asks.
   if (req.headers['service-worker'] !== undefined && (req.url ?? '').split('?')[0] !== '/sw.js') {
@@ -769,17 +860,19 @@ async function handleHttp(
   // the script protection stays strict.
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-      // With WEBCHAT_INTERNET_PROBE=1 connect-src also allows the two
-      // /generate_204 connectivity probes the connection-lost banner uses to
-      // tell "Tailscale is off on this device" apart from "no internet"
-      // (no-cors, response never read).
-      `img-src 'self' data: blob:; connect-src 'self'${internetProbe() ? ` ${PROBE_HOSTS}` : ''}; font-src 'self'; ` +
-      // media-src covers <audio>/Audio() playback of the blob: URL the TTS
-      // feature builds from /api/tts's response (default-src 'self' alone would
-      // block blob:, mirroring the img-src carve-out above).
-      "media-src 'self' blob:; " +
-      "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+    appPathsEnabled()
+      ? nanoclawCsp(req)
+      : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+          // With WEBCHAT_INTERNET_PROBE=1 connect-src also allows the two
+          // /generate_204 connectivity probes the connection-lost banner uses to
+          // tell "Tailscale is off on this device" apart from "no internet"
+          // (no-cors, response never read).
+          `img-src 'self' data: blob:; connect-src 'self'${internetProbe() ? ` ${PROBE_HOSTS}` : ''}; font-src 'self'; ` +
+          // media-src covers <audio>/Audio() playback of the blob: URL the TTS
+          // feature builds from /api/tts's response (default-src 'self' alone would
+          // block blob:, mirroring the img-src carve-out above).
+          "media-src 'self' blob:; " +
+          "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
   );
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -832,6 +925,13 @@ async function handleHttp(
   // before any sign-in exists, so they sit ahead of the auth gate.
   if (await handlePreAuthSignin(req, res, url, method)) return;
 
+  // With /apps/ on, NanoClaw's API answers its own pages and non-browser clients only: never
+  // an opaque page (a published app, any sandboxed frame) or another site's
+  // script. Page loads of an /api/ link from elsewhere still open.
+  if (appPathsEnabled() && url.pathname.startsWith('/api/') && !apiReadAllowed(req)) {
+    return json(res, 403, { error: 'Not allowed from this page' });
+  }
+
   // Static PWA assets — the app shell that CONTAINS the login screen — must be
   // reachable BEFORE auth. Otherwise a token-only deployment (no localhost
   // auto-pass, no tailscale) 401s index.html/app.js and the user never sees the
@@ -842,6 +942,8 @@ async function handleHttp(
 
   const auth = await authenticateRequest(req);
   if (!auth.ok) {
+    // An expired platform token and nothing else: the client refreshes it.
+    if (auth.hint) res.setHeader('X-Webchat-Auth-Hint', auth.hint);
     return json(res, 401, { error: auth.reason });
   }
   const userId = auth.userId;
@@ -3352,7 +3454,15 @@ function servePwa(req: IncomingMessage, res: ServerResponse, publicDir: string):
         .replace('__CACHE_VERSION__', computeSwCacheVersion(publicDir))
         .replace('/*__ASSET_HASHES__*/ {}', () => JSON.stringify(computeSwAssetHashes(publicDir))),
     );
-    const headers: Record<string, string> = { 'Content-Type': contentType, 'Cache-Control': 'no-cache' };
+    const headers: Record<string, string> = {
+      'Content-Type': contentType,
+      'Cache-Control': 'no-cache',
+      // The worker's own policy, with /apps/ on: it fetches the shell's pages and
+      // files (never /apps/, which it leaves alone) and runs no other script.
+      ...(appPathsEnabled()
+        ? { 'Content-Security-Policy': "default-src 'none'; connect-src 'self'; script-src 'none'" }
+        : {}),
+    };
     let body = raw;
     if (/\bbr\b/.test(accept)) {
       body = zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 } });

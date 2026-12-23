@@ -302,6 +302,32 @@ async function checkSessionExpired() {
 	showSignInAgain();
 	return true;
 }
+/** The platform's stored id token has lapsed and could not be renewed: only its sign-in renews it. */
+var tokenStale = false;
+/**
+* The server refused us with `X-Webchat-Auth-Hint: token-stale`: the front
+* door's stored id token has expired, and the server no longer falls back to
+* its unsigned headers. Try one forced /.auth/refresh; if the server still
+* refuses, the banner offers the front door's sign-in (silent while its
+* session lasts). Returns true when the banner has taken over.
+*/
+async function settleStaleToken() {
+	if (shown) return true;
+	await refreshPlatformToken(true);
+	try {
+		const res = await fetch("/api/auth/check", {
+			redirect: "manual",
+			cache: "no-store",
+			credentials: "same-origin"
+		});
+		if (res.ok || res.headers.get("x-webchat-auth-hint") !== "token-stale") return false;
+	} catch {
+		return false;
+	}
+	tokenStale = true;
+	showSignInAgain();
+	return true;
+}
 /**
 * When the stored time of the last automatic sign-in is junk (a hand-edited or
 * truncated value), Number() gives NaN, and `now - NaN > limit` is false for
@@ -347,6 +373,10 @@ function signInAgain() {
 	try {
 		sessionStorage.setItem(AUTO_KEY, String(Date.now()));
 	} catch {}
+	if (tokenStale) {
+		location.assign(`/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(location.pathname + location.search)}`);
+		return;
+	}
 	location.reload();
 }
 // src/core/island.ts
@@ -409,13 +439,31 @@ function authFetch(url, opts = {}) {
 	return fetch(url, {
 		...opts,
 		headers
-	}).then((res) => {
+	}).then(async (res) => {
+		if (res.status === 401 && res.headers.get("x-webchat-auth-hint") === "token-stale" && !staleRetry.has(url)) {
+			if (await staleOnce()) return PAUSED();
+			staleRetry.add(url);
+			try {
+				return await authFetch(url, opts);
+			} finally {
+				staleRetry.delete(url);
+			}
+		}
 		noteAuthHint(res);
 		return res;
 	}, async (err) => {
 		if (url.startsWith("/") && !url.startsWith("//") && await expiredOnce()) return PAUSED();
 		throw err;
 	});
+}
+/** Requests being retried after a token refresh: never twice. */
+var staleRetry = /* @__PURE__ */ new Set();
+var settling = null;
+function staleOnce() {
+	settling ??= settleStaleToken().finally(() => {
+		settling = null;
+	});
+	return settling;
 }
 /** A request that never settles: callers stay quiet while the banner is up. */
 var PAUSED = () => new Promise(() => {});
@@ -5512,12 +5560,19 @@ function classifyChange(prev, next) {
 }
 var ROUTE_LABEL = {
 	off: "Off",
+	apps: "/apps/",
 	tailnet: "Tailnet",
 	cloudflare: "Cloudflare"
 };
+/** Routes that can name people by email. */
+var NAMES_PEOPLE = (r) => r === "cloudflare" || r === "apps";
 /** Off, plus the routes that are on — and the row's own route even when it was switched off since. */
 function routeOptions(enabled, current) {
-	const kinds = ["tailnet", "cloudflare"].filter((k) => enabled.includes(k) || k === current);
+	const kinds = [
+		"apps",
+		"tailnet",
+		"cloudflare"
+	].filter((k) => enabled.includes(k) || k === current);
 	return [{
 		value: "off",
 		label: ROUTE_LABEL.off
@@ -5532,10 +5587,10 @@ var WHO_LABEL = {
 	"signed-in": "Anyone signed in",
 	specific: "Specific people…"
 };
-/** Who can open it, for a route: Cloudflare adds Specific people…. None while Off. */
+/** Who can open it, for a route: /apps/ and Cloudflare add Specific people…. None while Off. */
 function whoOptions(route) {
 	if (route === "off") return [];
-	return (route === "cloudflare" ? [
+	return (NAMES_PEOPLE(route) ? [
 		"only-me",
 		"agent-members",
 		"signed-in",
@@ -5566,7 +5621,7 @@ function nextForRoute(row, route) {
 		who: "agent-members",
 		emails: []
 	};
-	if (row.who === "specific" && route !== "cloudflare") return {
+	if (row.who === "specific" && !NAMES_PEOPLE(route)) return {
 		route,
 		who: "only-me",
 		emails: []
@@ -20471,7 +20526,7 @@ var AgentApps_default = /* @__PURE__ */ defineComponent({
 									value: o.value
 								}, toDisplayString(o.label), 9, _hoisted_28$2);
 							}), 128))], 40, _hoisted_27$2)) : createCommentVNode("", true),
-							r.who === "specific" && r.route === "cloudflare" ? (openBlock(), createElementBlock("button", {
+							r.who === "specific" && (r.route === "cloudflare" || r.route === "apps") ? (openBlock(), createElementBlock("button", {
 								key: 3,
 								class: "btn btn-ghost",
 								type: "button",
@@ -22648,6 +22703,12 @@ var Preflight_default = /* @__PURE__ */ defineComponent({
 // src/features/settings-state.ts
 /** Which speech backend the operator picked in the STT installer: 'local' | … */
 var sttChosenBackend = ref("local");
+// src/features/edge-logout.ts
+/** Where to go after signing out: the front door's own sign-out when the server names it. */
+function edgeLogoutFrom(body) {
+	const edge = body?.edgeLogout;
+	return typeof edge === "string" && edge.startsWith("/.auth/logout?") ? edge : "/";
+}
 // src/features/signins.ts
 var wired$1 = false;
 async function renderSignins() {
@@ -22719,13 +22780,14 @@ async function unlink(alias) {
 	await renderSignins();
 }
 async function signOut() {
+	let next = "/";
 	try {
-		await authFetch("/auth/logout", {
+		next = edgeLogoutFrom(await (await authFetch("/auth/logout", {
 			method: "POST",
 			headers: { "X-Webchat-CSRF": "1" }
-		});
+		})).json().catch(() => null));
 	} finally {
-		location.replace("/");
+		location.replace(next);
 	}
 }
 /**
@@ -26771,6 +26833,10 @@ async function checkAuth() {
 			});
 			if (res.type === "opaqueredirect") return "expired";
 			if (res.ok) return "ok";
+			if (res.status === 401 && res.headers.get("x-webchat-auth-hint") === "token-stale") {
+				if (await settleStaleToken()) return "stale";
+				continue;
+			}
 			if (res.status === 401 || res.status === 403) return "unauthenticated";
 		} catch {}
 		if (!navigator.onLine) break;
@@ -26786,6 +26852,7 @@ async function checkAuth() {
 async function reprobeAuthWhenOnline() {
 	if (!navigator.onLine) await new Promise((r) => window.addEventListener("online", r, { once: true }));
 	const verdict = await checkAuth();
+	if (verdict === "stale") return;
 	if (verdict === "expired") {
 		checkSessionExpired();
 		return;
@@ -28342,7 +28409,8 @@ marked.setOptions({
 });
 async function initApp() {
 	const verdict = await checkAuth();
-	if (verdict === "expired") {
+	if (verdict === "stale") enterAuthedApp();
+	else if (verdict === "expired") {
 		enterAuthedApp();
 		checkSessionExpired();
 	} else if (verdict === "ok" || verdict === "unreachable") {

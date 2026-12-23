@@ -15,6 +15,7 @@ import { getAgentsForWebchatRoom } from './db.js';
 import type { WebchatRoom } from './db.js';
 import { hasAdminPrivilege, isGlobalAdmin, isOwner } from './roles.js';
 import { filterAsync } from './async-array.js';
+import { getMessagingGroup, getMessagingGroupByPlatform } from '../../db/messaging-groups.js';
 
 export async function canAccessRoom(userId: string, roomId: string): Promise<boolean> {
   const agents = await getAgentsForWebchatRoom(roomId);
@@ -45,4 +46,24 @@ export async function canArchiveRoom(userId: string, roomId: string): Promise<bo
     if (await hasAdminPrivilege(userId, a.id)) return true;
   }
   return false;
+}
+
+/**
+ * A webchat room's own id (its platform id, e.g. "support-desk") for a
+ * reference that may be that id or the room's internal messaging-group id —
+ * agents see the latter as their destination's target. Null when no webchat
+ * room matches.
+ */
+export async function webchatRoomId(ref: string): Promise<string | null> {
+  const r = String(ref ?? '').trim();
+  if (!r) return null;
+  if (await getMessagingGroupByPlatform('webchat', r)) return r;
+  const mg = await getMessagingGroup(r);
+  return mg && mg.channel_type === 'webchat' ? mg.platform_id : null;
+}
+
+/** canAccessRoom for a reference that may be a room id or its messaging-group id. */
+export async function canAccessRoomRef(userId: string, ref: string): Promise<boolean> {
+  const id = await webchatRoomId(ref);
+  return id ? canAccessRoom(userId, id) : false;
 }

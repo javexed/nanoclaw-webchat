@@ -13,6 +13,7 @@ import { randomUUID } from 'crypto';
 
 import { log } from '../../log.js';
 import type { InboundMessage } from '../adapter.js';
+import { appPathsEnabled, handleAppSocket } from './gateway/paths.js';
 import {
   WSClient,
   clients,
@@ -37,7 +38,7 @@ import {
   getThreadReadMarker,
   resolveBoundedThread,
 } from './db.js';
-import { hostAllowed, originAllowed } from './request-guard.js';
+import { hostAllowed, nonCanonicalPath, originAllowed, redactAppToken } from './request-guard.js';
 import { canAccessRoom, canArchiveRoom } from './access.js';
 import { redactMessageContent } from './redact.js';
 import { withTraceFlags } from './turn-traces.js';
@@ -140,7 +141,7 @@ export function __resetUpgradeHandlersForTest(): void {
 const REFUSALS_NOTED_MAX = 256;
 const refusalsNoted = new Map<string, number>();
 function noteRefusedUpgrade(req: http.IncomingMessage, check: 'origin' | 'host'): void {
-  const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+  const path = redactAppToken(new URL(req.url ?? '/', 'http://localhost').pathname);
   const key = `${check} ${path}`;
   const now = Date.now();
   if ((refusalsNoted.get(key) ?? 0) > now - 60_000) return;
@@ -222,6 +223,24 @@ export function setupWebSocket(
 
   server.on('upgrade', (req, socket, head) => {
     void (async () => {
+      // Published apps' sockets (gateway/paths.ts): their token is their only
+      // credential and their page is opaque (Origin: null), so they come
+      // before the origin check; the host check still applies.
+      const raw = req.url ?? '/';
+      // One spelling per path, as for every HTTP request (request-guard.ts).
+      if (appPathsEnabled() && nonCanonicalPath(raw)) {
+        socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      if (appPathsEnabled() && (raw.startsWith('/ws/apps/') || raw.startsWith('/apps/'))) {
+        if (!(await hostAllowed(req))) {
+          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        if (await handleAppSocket(req, socket, head)) return;
+      }
       // Every WebSocket path: a cross-site page must not open one with the
       // visitor's ambient identity, nor reach us under a rebound host name.
       const originOk = originAllowed(req);

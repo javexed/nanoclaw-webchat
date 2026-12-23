@@ -18,8 +18,10 @@ const WEBCHAT_ENV_KEYS = [
   'WEBCHAT_TAILSCALE',
   'WEBCHAT_TRUSTED_PROXY_IPS',
   'WEBCHAT_TRUSTED_PROXY_HEADER',
+  'WEBCHAT_TRUSTED_PROXY_UNSIGNED',
   'WEBCHAT_OIDC_ISSUER',
   'WEBCHAT_OIDC_AUDIENCE',
+  'WEBCHAT_OIDC_ALLOWED_CLIENTS',
   'WEBCHAT_OIDC_JWKS_URI',
   'WEBCHAT_OIDC_CLIENT_SECRET',
   'WEBCHAT_OIDC_LOGIN',
@@ -37,6 +39,11 @@ const WEBCHAT_ENV_KEYS = [
   'WEBCHAT_RUNNER_AUTO_GROUP',
   'WEBCHAT_RUNNER_ORIGINS',
   'WEBCHAT_EXEC_RELAY',
+  // Published apps under this address, /apps/<name>/ (gateway/paths.ts)
+  'WEBCHAT_APP_PATHS',
+  'WEBCHAT_APP_PATHS_EDGE_COOKIES',
+  'WEBCHAT_APP_PATHS_LOG',
+  'WEBCHAT_APP_PATHS_RELAY',
   // The page's outside connectivity probe: off unless '1' (server.ts internetProbe)
   'WEBCHAT_INTERNET_PROBE',
   // Machines (modules/machines): the machine listener

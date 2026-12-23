@@ -228,7 +228,7 @@ function whoChanged(r: AppRow, e: Event): void {
             <option v-for="o in whoOptions(r.route)" :key="o.value" :value="o.value">{{ o.label }}</option>
           </select>
           <button
-            v-if="r.who === 'specific' && r.route === 'cloudflare'"
+            v-if="r.who === 'specific' && (r.route === 'cloudflare' || r.route === 'apps')"
             class="btn btn-ghost"
             type="button"
             @click="openPeople(r)"

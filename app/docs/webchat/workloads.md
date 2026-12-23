@@ -502,9 +502,52 @@ The route is on when at least one port is usable. Its status reads
 `Connected`, or names the one thing missing; while some ports in the range are
 not set up yet, Admin → Publishing shows the setup command for them.
 
-`who: specific` is for the Cloudflare route only.
+`who: specific` is for the Cloudflare and `/apps/` routes only.
 
-## 8. In webchat
+## 8. Apps under NanoClaw's own address (optional)
+
+For an install with one host name and no tailnet or Cloudflare. Each app opens
+at `https://<nanoclaw>/apps/<name>/`, after NanoClaw's own sign-in.
+
+**Prefer a route above when you can.** There an app has an address of its own,
+so the browser keeps it apart from NanoClaw. Here it shares NanoClaw's address
+and a sandbox does that job instead.
+
+```bash
+WEBCHAT_APP_PATHS=1
+WEBCHAT_PUBLIC_URL=https://chat.example.com
+```
+
+Restart NanoClaw. The `apps` route is then on, and the default. It needs none
+of the app gateway in section 4.
+
+What it does:
+
+- Every answer under `/apps/` carries a sandbox policy without
+  `allow-same-origin`. The app can't read NanoClaw's cookies, storage or API,
+  and there is no switch to turn the sandbox off.
+- An app never sees NanoClaw's sign-in. A person gets a token for one app,
+  good for 45 minutes idle and 8 hours at most; signing out ends it.
+- The app's cookies are kept on the server. Browser storage lasts only as long
+  as the page.
+
+What changes for NanoClaw itself while it is on:
+
+- Its page policy names its own files instead of its whole address.
+- Its API refuses reads from sandboxed pages and from scripts on other sites.
+- A request path in an odd spelling (`..`, `//`, encoded letters) is refused.
+- A sign-in token issued to another client is refused, unless that client is
+  in `WEBCHAT_OIDC_ALLOWED_CLIENTS`.
+- Unsigned identity headers from a trusted proxy are no longer believed. A
+  proxy that sends only those needs `WEBCHAT_TRUSTED_PROXY_UNSIGNED=1`. Never
+  set that and also exclude `/apps/*` from the proxy's sign-in.
+
+Behind Azure App Service sign-in, either exclude `/apps/*` there, or keep it
+signed in with `WEBCHAT_APP_PATHS_EDGE_COOKIES=1` (Chrome and Edge 135 or
+later). `WEBCHAT_APP_PATHS_RELAY=1` also lets apps save through that sign-in;
+it is experimental.
+
+## 9. In webchat
 
 ### Admin → Publishing (owner)
 

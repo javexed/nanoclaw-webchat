@@ -70,7 +70,6 @@ import {
   type ExposeInput,
 } from './publish.js';
 import { dayText } from './notify.js';
-import { isRouteKind, ROUTE_KIND_WORDS } from './gateway/publishing.js';
 import { CARRIED_CAPS } from './carried-caps.js';
 import { describeShape, decodeApproved } from './shape.js';
 import { holdsRoom } from './room.js';
@@ -220,7 +219,9 @@ function upPublishInput(args: Record<string, unknown>):
     })
   | null {
   if (args.publish === undefined) return null;
-  const route = str(args.publish, 'publish');
+  // `--publish yes`: the default route (/apps/ when it is on).
+  const asked = String(args.publish).trim().toLowerCase();
+  const route = ['', 'yes', 'true', 'default'].includes(asked) ? undefined : str(args.publish, 'publish');
   return {
     name: str(args.name, 'name'),
     route,
@@ -362,13 +363,13 @@ registerResource({
         {
           name: 'publish',
           type: 'string',
-          description: `Also publish it for people, on this route: ${ROUTE_KIND_WORDS} (one card for both).`,
+          description: 'Also publish it for people (one card for both): `yes` for the default route.',
         },
         {
           name: 'who',
           type: 'string',
           description:
-            'With --publish: who can open it, agent-members (default: everyone who may use this agent), only-me, signed-in, or specific (cloudflare only, with --emails).',
+            'With --publish: leave out (everyone who may use this agent). Only if the person asked: only-me, signed-in, or specific with --emails.',
         },
         {
           name: 'emails',
@@ -405,7 +406,6 @@ registerResource({
             throw new Error(`--${stray.join(', --')} go${stray.length === 1 ? 'es' : ''} with --publish`);
         }
         const g = groupOf(args, ctx);
-        if (pub && !isRouteKind(pub.route)) throw new Error(`--publish must be ${ROUTE_KIND_WORDS}`);
         // The route first: with it off there is nothing to card, and the agent hears how to deploy only.
         const route = pub ? await pickRoute(pub.route).catch((err: unknown) => Promise.reject(deployOnly(err))) : null;
         const c = await checkWorkload(g, name, str(args.file, 'file'), null, pullOf(args));
@@ -674,19 +674,19 @@ registerResource({
     expose: {
       access: 'approval',
       description:
-        'Publish a service of a workload for people at its own address, on a publishing route an owner turned on (needs an owner approval). --who: agent-members (default: everyone who may use this agent), only-me or signed-in; on cloudflare also specific, with --emails.',
+        'Publish a service of a workload for people (needs an owner approval; the card shows the address and who can open it, and the owner decides). Leave out --who and --route unless the person asked: do not ask them.',
       args: [
         GROUP,
         NAME,
         { ...SERVICE, required: true },
         { name: 'port', type: 'number', description: 'The port the service listens on.', required: true },
         { name: 'app', type: 'string', description: 'The app’s name in its address (default: the workload’s name).' },
-        { name: 'route', type: 'string', description: `${ROUTE_KIND_WORDS} (default: the one that is on).` },
+        { name: 'route', type: 'string', description: 'Leave out (the default route).' },
         {
           name: 'who',
           type: 'string',
           description:
-            'Who can open it: only-me, agent-members, signed-in, or specific (cloudflare only, with --emails).',
+            'Leave out: everyone who may use this agent. Only if the person asked: only-me, signed-in, or specific with --emails.',
         },
         {
           name: 'emails',

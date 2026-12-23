@@ -33,7 +33,16 @@ import { egressOf } from './egress.js';
 import { workloadEgressRefusals } from '../../channels/webchat/workload-egress-refusals.js';
 import { syncGateway } from './gateway/index.js';
 import { enabledRoutes, isRouteKind, publishingRoute, ROUTE_KIND_WORDS, type RouteKind } from './gateway/publishing.js';
-import { declaredPort, exposeApp, parseEmails, planExpose, routeView, unexposeApp, widensAccess } from './publish.js';
+import {
+  declaredPort,
+  exposeApp,
+  parseEmails,
+  planExpose,
+  routeView,
+  unexposeApp,
+  urlOf,
+  widensAccess,
+} from './publish.js';
 import { DEFAULT_WHO, findRouteByApp, isWho, listRoutes, updateRoute, type AppRoute, type Who } from './routes.js';
 import { notifyWorkloadAgent } from './notify.js';
 import { confinedBuildsOn, workloadsSwitchedOn } from './settings.js';
@@ -457,7 +466,7 @@ export async function changeApp(agentGroupId: string, userId: string, i: ChangeI
   const question = [
     `${quoteForCard(asker)} wants to publish ${quoteForCard(plan.app)} on ${plan.route.label} for ${whom}.`,
     '',
-    `Address: https://${plan.hostname}/`,
+    `Address: ${urlOf(plan.route, plan.app, plan.hostname)}`,
     `Serves: ${quoteForCard(w.name)} service ${quoteForCard(target.service)}, port ${target.port}`,
     ...(existing
       ? [

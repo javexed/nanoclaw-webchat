@@ -1723,3 +1723,47 @@ export const moduleWebchatWorkloadCarriedCaps: Migration = {
       await db.exec('ALTER TABLE workloads ADD COLUMN carried_caps TEXT');
   },
 };
+
+/**
+ * Apps served under NanoClaw's own address, /apps/<name>/ (gateway/store.ts):
+ * the service each name leads to and who may open it.
+ */
+export const moduleWebchatGateway: Migration = {
+  version: 247,
+  name: 'webchat-gateway',
+  async up(db) {
+    await db.exec(`
+      CREATE TABLE IF NOT EXISTS webchat_gateway_routes (
+        id               TEXT PRIMARY KEY,
+        hostname         TEXT NOT NULL UNIQUE,
+        target           TEXT NOT NULL,
+        allow_json       TEXT NOT NULL DEFAULT '{}',
+        min_auth         TEXT NOT NULL DEFAULT 'any',
+        max_upload_mb    INTEGER,
+        easyauth_headers INTEGER NOT NULL DEFAULT 0,
+        enabled          INTEGER NOT NULL DEFAULT 1,
+        expires_at       INTEGER,
+        created_by       TEXT,
+        created_at       INTEGER NOT NULL,
+        updated_at       INTEGER NOT NULL
+      );
+    `);
+  },
+};
+
+/**
+ * When each person last signed out of NanoClaw: their published-app tokens
+ * (gateway/app-token.ts) minted before then are dead, across restarts too.
+ */
+export const moduleWebchatAppSignouts: Migration = {
+  version: 248,
+  name: 'webchat-app-signouts',
+  async up(db) {
+    await db.exec(`
+      CREATE TABLE IF NOT EXISTS webchat_app_signouts (
+        user_id       TEXT PRIMARY KEY,
+        signed_out_at INTEGER NOT NULL
+      );
+    `);
+  },
+};
