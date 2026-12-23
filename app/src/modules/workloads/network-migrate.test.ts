@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { INSTALL_SLUG } from '../../config.js';
 import { bridgeName, networkName, remakeIfLegacy, remakeLegacyNetworks } from './docker.js';
-import { isLegacyNetwork, migrateLegacyNetwork, type DockerRun } from './network-migrate.js';
+import { isLegacyNetwork, migrateLegacyNetwork, unfinishedNetworks, type DockerRun } from './network-migrate.js';
 
 const IDX = 7;
 const NAME = networkName(IDX);
@@ -40,7 +40,7 @@ function fakeDocker(net: ReturnType<typeof legacy> | null, ctrs: Record<string, 
     if (a === 'network' && b === 'ls') return current ? current.Name : '';
     if (a === 'ps')
       return Object.keys(ctrs)
-        .filter((id) => ctrs[id].net)
+        .filter((id) => ctrs[id].net || !args.includes('--filter'))
         .join('\n');
     if (a === 'inspect') {
       const c = ctrs[args[1]];
@@ -197,6 +197,31 @@ describe('remaking a legacy network', () => {
     expect(ctrs.b.net?.IPAMConfig?.IPv4Address).toBe('198.18.7.131');
     expect(calls.some((c) => c[1] === 'rm')).toBe(false);
     expect(calls.filter((c) => c[1] === 'connect')).toHaveLength(1);
+  });
+
+  it('a host stopped half-way puts everything back when it starts again', async () => {
+    for (const at of ['disconnect', 'rm', 'create', 'connect']) {
+      const ctrs: Record<string, Ctr> = {
+        a: { name: 'a', running: true, net: { IPAMConfig: { IPv4Address: '198.18.7.130' }, Aliases: ['a'] } },
+        b: { name: 'b', running: true, net: { IPAMConfig: { IPv4Address: '198.18.7.131' }, Aliases: ['b'] } },
+      };
+      const { docker } = fakeDocker(legacy(), ctrs);
+      // From this step on nothing reaches Docker, not even the putting back: as good as killed.
+      let dead = false;
+      const dying: DockerRun = async (args) => {
+        const out = dead ? '' : await docker(args);
+        if (args[1] === at) dead = true;
+        if (dead) throw new Error('killed');
+        return out;
+      };
+      await expect(remakeIfLegacy(IDX, dying), at).rejects.toThrow();
+      expect(unfinishedNetworks(), at).toBe(true);
+      await remakeLegacyNetworks(docker);
+      expect(unfinishedNetworks(), at).toBe(false);
+      expect(ctrs.a.net?.IPAMConfig?.IPv4Address, at).toBe('198.18.7.130');
+      expect(ctrs.b.net?.IPAMConfig?.IPv4Address, at).toBe('198.18.7.131');
+      expect(await remakeIfLegacy(IDX, docker), at).toBe(false);
+    }
   });
 
   it('when the new network cannot be made, says so and leaves the containers waiting for the next deploy', async () => {

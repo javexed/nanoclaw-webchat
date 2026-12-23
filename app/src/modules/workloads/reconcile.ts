@@ -37,6 +37,7 @@ import {
 } from './control.js';
 import { diskLevel, gb, measureDisk, recordUsage, type DiskLevel } from './disk.js';
 import { isLinked } from '../machines/links.js';
+import { unfinishedNetworks } from './network-migrate.js';
 import {
   compose,
   joinAgentContainers,
@@ -49,7 +50,7 @@ import { dayText, notifyWorkloadAgent } from './notify.js';
 import { lastOpened, USED_WITHIN_MS } from './opened.js';
 import { preflightDue, runPreflight, type PreflightResult } from './preflight.js';
 import { isStarting } from './room.js';
-import { allNetworks, listWorkloads, quotaFor, updateWorkload, type Workload } from './store.js';
+import { allNetworks, getWorkload, listWorkloads, quotaFor, updateWorkload, type Workload } from './store.js';
 import { reconcileWorkerIsolation } from './worker-isolation.js';
 import { syncWorkloadEgress } from './egress.js';
 
@@ -179,7 +180,7 @@ async function nightlyBackups(now: Date, deps: ReconcileDeps): Promise<void> {
 
 export async function reconcileWorkloads(now = Date.now(), deps: ReconcileDeps = defaults): Promise<void> {
   // First, so the preflight and the host rules see every network on its named bridge.
-  if (!networksChecked && deps.legacyNetworks) {
+  if ((!networksChecked || unfinishedNetworks()) && deps.legacyNetworks) {
     networksChecked = true;
     const remade = await deps.legacyNetworks().catch((err) => {
       log.warn('Workload networks not checked', { err: String(err).slice(0, 200) });
@@ -225,6 +226,8 @@ export async function reconcileWorkloads(now = Date.now(), deps: ReconcileDeps =
     log.warn('Workload reconcile failed', { err: String(err).slice(0, 200) }),
   );
   for (let w of await listWorkloads()) {
+    // Its Compose project could not be read yet (compose-project.ts): asked under a guessed name, its containers would seem gone.
+    if (w.composeProject === null) continue;
     if (holdsNoRoomButRuns(w)) {
       await haltIfRunning(w, deps);
       continue;
@@ -275,7 +278,10 @@ const holdsNoRoomButRuns = (w: Workload): boolean =>
 async function haltIfRunning(w: Workload, deps: ReconcileDeps): Promise<void> {
   try {
     const running = parsePs(await deps.ps(w)).filter((c) => String(c.State ?? '').toLowerCase() === 'running');
-    if (!running.length || isStarting(w) || deployInFlight(w.id)) return;
+    if (!running.length) return;
+    // As it is now: this sweep's list can be minutes old, and the stack started (and running) since.
+    const now = await getWorkload(w.id);
+    if (!now || !holdsNoRoomButRuns(now)) return;
     log.warn('Stopping containers of a workload that holds no room', { workloadId: w.id, state: w.state });
     await (deps.halt ?? defaults.halt!)(w);
   } catch (err) {
@@ -298,7 +304,7 @@ export async function renewIfUsed(w: Workload, now = Date.now()): Promise<Worklo
 /**
  * A deploy cut off by a NanoClaw restart stays 'deploying' for good: nothing
  * finishes it. It is never re-run on its own; it is recorded as it is —
- * running when every service's previous container still runs, else failed —
+ * running when every service's previous container still runs (or ended well), else failed —
  * and the agent is told what to do. (A restore never goes through a deploy:
  * restoreWorkload stops, restores and starts, so this is never a half-restore.)
  */
@@ -306,7 +312,7 @@ export async function settleInterrupted(
   deps: {
     list?: typeof listWorkloads;
     /** The stack's containers: service and state. */
-    states?: (w: Workload) => Promise<Array<{ service: string; state: string }>>;
+    states?: (w: Workload) => Promise<Array<{ service: string; state: string; exitCode?: number }>>;
     update?: typeof updateWorkload;
     tell?: (agentGroupId: string, text: string) => Promise<unknown>;
     linked?: (node: string) => boolean;
@@ -327,16 +333,19 @@ export async function settleInterrupted(
       parsePs(await compose(w, ['ps', '--all', '--format', 'json'], 60_000)).map((c) => ({
         service: String(c.Service ?? ''),
         state: String(c.State ?? ''),
+        exitCode: Number(c.ExitCode ?? NaN),
       })));
   for (const w of await list()) {
     // A minute's grace: a new stack is recorded 'deploying' a moment before its deploy starts.
     if (w.state !== 'deploying' || deployInFlight(w.id) || now - w.updatedAt < 60_000 || !linked(w.node)) continue;
     try {
-      // Running only when every service has a running container: half a stack is a failed one.
+      // Running only when every service has a running container (or did its job and ended well, as a
+      // migration does): half a stack is a failed one, and a failed one is stopped.
       // No stack file: nothing of it was ever started, and `compose ps` could not even be asked.
       const seen = written(w) ? await states(w) : [];
       const running = new Set(seen.filter((c) => c.state === 'running').map((c) => c.service));
-      const up = Object.keys(w.stack.compose.services).every((s) => running.has(s));
+      const ended = new Set(seen.filter((c) => c.state === 'exited' && c.exitCode === 0).map((c) => c.service));
+      const up = running.size > 0 && Object.keys(w.stack.compose.services).every((s) => running.has(s) || ended.has(s));
       const why = 'its last deploy was cut off by a NanoClaw restart';
       await update(w.id, {
         state: up ? 'running' : 'failed',

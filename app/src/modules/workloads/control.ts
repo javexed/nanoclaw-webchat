@@ -78,6 +78,7 @@ import {
   buildsSince,
   claimNetwork,
   findWorkload,
+  getWorkload,
   insertWorkload,
   listWorkloads,
   markServingWhileDeploying,
@@ -736,6 +737,8 @@ export async function upgradeOldApprovals(): Promise<{ upgraded: string[]; left:
       )
       .catch((err: unknown): Upgrade => ({ ok: false, why: String((err as Error).message ?? err) }));
     if (r.ok) {
+      // A registry was asked meanwhile: an approval given since then stands.
+      if ((await getWorkload(w.id))?.approvedShape !== w.approvedShape) continue;
       await updateWorkload(w.id, { approvedShape: r.approvedShape });
       audit({ type: 'workload.approval_upgraded', actor: 'system', effect: 'allow', detail: { workload: w.id } });
       upgraded.push(w.name);

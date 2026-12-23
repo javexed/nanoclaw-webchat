@@ -219,6 +219,7 @@ describe('readEnvelope', () => {
       [`?__nc=${enc({ m: 'PUT' })}`, 'GET'],
       [`?__nc=${enc({ m: 'PUT' })}`, 'PUT'],
       [`?__nc=${enc({ m: 'GET' })}`, 'HEAD'],
+      [`?__nc=${enc({ m: 'HEAD' })}`, 'POST'],
     ] as const;
     for (const [q, m] of bad) expect(readEnvelope(q, m), q.slice(0, 60)).toEqual({ ok: false });
   });

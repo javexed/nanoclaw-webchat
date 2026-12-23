@@ -32,7 +32,13 @@ import { defaultComposeProject, type Workload } from './store.js';
 import { secretEnvFor } from './secrets.js';
 import { ALIASES_KEY } from './translate.js';
 import { withCarried } from './carried-caps.js';
-import { inspectNetwork, isLegacyNetwork, migrateLegacyNetwork, type DockerRun } from './network-migrate.js';
+import {
+  finishNetworks,
+  inspectNetwork,
+  isLegacyNetwork,
+  migrateLegacyNetwork,
+  type DockerRun,
+} from './network-migrate.js';
 
 const run = promisify(execFile);
 const MAX_OUTPUT = 20_000;
@@ -255,6 +261,9 @@ export async function remakeIfLegacy(idx: number, docker: DockerRun = dockerHere
 
 /** Every legacy network of this install here, once after a start (reconcile.ts). */
 export async function remakeLegacyNetworks(docker: DockerRun = dockerHere): Promise<string[]> {
+  await finishNetworks(docker, async (name, idx) => {
+    await docker(networkCreateArgs(name, idx, bridgeName(idx)));
+  });
   const prefix = `nc-wl-${INSTALL_SLUG}-`;
   const names = (
     await docker(['network', 'ls', '--filter', `label=nanoclaw-workloads=${INSTALL_SLUG}`, '--format', '{{.Name}}'])

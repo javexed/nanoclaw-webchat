@@ -360,6 +360,8 @@ export function readEnvelope(query: string, reqMethod: string | undefined): Enve
   const sent = String(reqMethod ?? '');
   // It rides on a simple request; a GET or HEAD stays what it is.
   if (!/^(GET|HEAD|POST)$/.test(sent) || ((sent === 'GET' || sent === 'HEAD') && o.m !== sent)) return bad;
+  // A HEAD's answer has a length and no body: passed on for a POST, the next answer on the connection would be read as it.
+  if (o.m === 'HEAD' && sent !== 'HEAD') return bad;
   const headers: Record<string, string> = {};
   if (o.h !== undefined) {
     if (!o.h || typeof o.h !== 'object' || Array.isArray(o.h)) return bad;
@@ -693,7 +695,8 @@ export function decodeText(body: Buffer, contentType: string, kind: 'html' | 'cs
     (/^\xff\xfe/.test(head) && 'utf-16le') ||
     (/^\xef\xbb\xbf/.test(head) && 'utf-8') ||
     /;\s*charset\s*=\s*"?([\w.:-]+)/i.exec(contentType)?.[1] ||
-    own.exec(head)?.[1];
+    // Read as ASCII to get here, so it cannot be UTF-16, whatever it says (browsers do the same).
+    own.exec(head)?.[1]?.replace(/^utf-?16.*$/i, 'utf-8');
   try {
     return new TextDecoder(label || 'utf-8').decode(body);
   } catch {
@@ -1100,7 +1103,9 @@ export async function handleAppPath(req: IncomingMessage, res: ServerResponse): 
         port,
         method,
         path: `${rest}${stripStartParam(appQuery)}`,
-        headers,
+        // Not "close" (Node's for a connection of its own): an app that refuses a large upload early
+        // would then hang up on it, and the visitor would see that instead of the refusal.
+        headers: tunnel ? headers : { ...headers, connection: 'keep-alive' },
         timeout: UPSTREAM_TIMEOUT_MS,
         // A connection of its own: no two people's requests ever share one.
         ...(tunnel ? { createConnection: () => tunnel() as never } : { agent: false }),
@@ -1314,6 +1319,13 @@ export async function handleAppPath(req: IncomingMessage, res: ServerResponse): 
     };
     let uploadTooLarge = false;
     up.on('timeout', () => up.destroy(new Error('timed out')));
+    // `timeout` does nothing on a tunnel (it is no net.Socket): the same limit, until it answers.
+    if (tunnel) {
+      const late = setTimeout(() => up.destroy(new Error('timed out')), UPSTREAM_TIMEOUT_MS);
+      late.unref?.();
+      up.once('response', () => clearTimeout(late));
+      up.once('close', () => clearTimeout(late));
+    }
     up.on('error', (err) => {
       if (uploadTooLarge) {
         if (!res.headersSent) sendApp(req, res, 413, 'Too large.', { Connection: 'close' });
@@ -1328,6 +1340,8 @@ export async function handleAppPath(req: IncomingMessage, res: ServerResponse): 
       void workloadJustStarted(host)
         .catch(() => false)
         .then((justStarted) => {
+          // Answered while this asked (a page cut off half-way has its own answer).
+          if (res.headersSent || res.destroyed) return resolve();
           if (justStarted) {
             trace(req, name, 'starting (not listening yet)', { user: caller.userId });
             starting(justStarted);

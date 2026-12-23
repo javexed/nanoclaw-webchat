@@ -11,11 +11,13 @@ import { PROXY_ENV, resetServerModules, startServer } from '../test-server.js';
 const closers: Array<() => unknown> = [];
 afterEach(async () => {
   for (const c of closers.splice(0).reverse()) await c();
-  resetServerModules();
+  await resetServerModules();
 });
 
 const listen = (s: net.Server): Promise<number> =>
-  new Promise((r) => s.listen(0, '127.0.0.1', () => r((s.address() as AddressInfo).port)));
+  new Promise((r) => {
+    s.listen(0, '127.0.0.1', () => r((s.address() as AddressInfo).port));
+  });
 
 async function boot(appPort: number, workloadApp?: string) {
   const { server, wc, port } = await startServer(PROXY_ENV);
@@ -148,6 +150,25 @@ describe('what a visitor sends', () => {
   });
 });
 
+it('an app that refuses a large upload before reading it is heard', async () => {
+  const s = http.createServer((_req, res) => {
+    res.writeHead(401, { 'Content-Type': 'text/plain' });
+    res.end('sign in first');
+  });
+  const appPort = await listen(s);
+  closers.push(() => (s.closeAllConnections(), s.close()));
+  const { port, token } = await boot(appPort);
+  const status = await new Promise<number>((resolve, reject) => {
+    const r = http.request(
+      { host: '127.0.0.1', port, path: `/apps/notes/~${token('alice')}/up`, method: 'POST', agent: false },
+      (res) => (res.resume(), resolve(res.statusCode ?? 0)),
+    );
+    r.on('error', reject);
+    r.end(Buffer.alloc(30 * 1024 * 1024));
+  });
+  expect(status).toBe(401);
+});
+
 describe('a visitor who leaves while the app is being reached', () => {
   /** Every connection to the app waits this long first (a sleeping stack waking). */
   async function slowTunnel(ms: number): Promise<void> {
@@ -265,6 +286,7 @@ describe('what an app answers', () => {
     ['its header', 'text/html; charset=ISO-8859-1', '<p>caf\xe9</p>'],
     ['the page itself', 'text/html', '<meta charset="windows-1252"><p>caf\xe9</p>'],
     ['nothing (UTF-8)', 'text/html', '<p>caf\xc3\xa9</p>'],
+    ['the page, wrongly as UTF-16', 'text/html', '<meta charset="utf-16"><p>caf\xc3\xa9</p>'],
   ])('a page keeps its letters whatever its encoding, said by %s', async (_by, type, page) => {
     const app = await rawApp(
       `HTTP/1.1 200 OK\r\nContent-Type: ${type}\r\nContent-Length: ${page.length}\r\nConnection: close\r\n\r\n${page}`,
