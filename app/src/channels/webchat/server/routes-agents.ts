@@ -73,6 +73,7 @@ import {
 } from '../mcp-registry.js';
 import {
   harnessSwitchRefusal,
+  isKeyedSelfHosted,
   isPlausibleAnthropicModelId,
   OWN_MODEL_HARNESSES,
   syncAgentProviderForAssignedModel,
@@ -517,10 +518,14 @@ export async function rAgentProviderPut(ctx: RouteCtx, m: RegExpMatchArray): Pro
     });
   }
   // A harness runs its own vendor's models: Claude is not offered another's.
-  const refusal = harnessSwitchRefusal(provider, await getEffectiveModelForAgent(group.id));
+  const model = await getEffectiveModelForAgent(group.id);
+  const refusal = harnessSwitchRefusal(provider, model);
   if (refusal) return json(res, 409, { error: refusal, code: 'harness-model-mismatch' });
   await ensureContainerConfig(group.id);
-  await updateContainerConfigScalars(group.id, { provider: provider === 'claude' ? null : provider });
+  await updateContainerConfigScalars(group.id, {
+    // Kept as a pick where the default would be OpenCode (syncAgentProviderForAssignedModel); else the default.
+    provider: provider === 'claude' && !isKeyedSelfHosted(model) ? null : provider,
+  });
   // (Re)write the local-model wiring for the NEW harness before the respawn —
   // pi reads it at spawn; without this the switch only takes effect
   // after the next boot convergence or model change.

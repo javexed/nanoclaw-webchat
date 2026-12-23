@@ -52,6 +52,15 @@ describe('with OpenCode installed', () => {
     expect(providerForModel(null)).toBeNull();
   });
 
+  it('offers Claude for a keyed self-hosted server, which serves it too; OpenCode stays the default', () => {
+    const keyed = { ...cloud, endpoint: 'http://10.0.0.9:8000/v1', model_id: 'qwen4', credential_ref: 'sec-1' };
+    expect(harnessFits('claude', keyed)).toBe(true);
+    expect(harnessSwitchRefusal('claude', keyed)).toBeNull();
+    expect(providerForModel(keyed)).toBe('opencode');
+    // A cloud model the router serves is not one, whatever it names.
+    expect(harnessFits('claude', { ...cloud, credential_ref: 'sec-1' })).toBe(false);
+  });
+
   it('refuses Claude for a model OpenCode can run, and says why', () => {
     expect(harnessFits('claude', cloud)).toBe(false);
     expect(harnessSwitchRefusal('claude', cloud)).toBe(

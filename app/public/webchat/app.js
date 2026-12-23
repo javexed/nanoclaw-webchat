@@ -4604,7 +4604,7 @@ function harnessRuns(provider, model, cloud, local = null) {
 		if (isCloud) return !installed.opencode;
 		return true;
 	}
-	if (provider === "opencode") return model.kind === "ollama" || isCloud;
+	if (provider === "opencode") return model.kind === "ollama" || isCloud || model.kind === "openai-compatible" && !!model.credential_ref;
 	if (provider === "pi") return model.kind === "ollama";
 	return true;
 }

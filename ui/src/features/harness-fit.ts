@@ -12,6 +12,8 @@ export const OWN_MODEL_HARNESSES: ReadonlySet<string> = new Set(['codex', 'grok'
 export interface FitModel {
   kind: string;
   model_id: string;
+  /** A keyed self-hosted server's secret (owners see it): both Claude and OpenCode run its model. */
+  credential_ref?: string | null;
 }
 
 /** Which local harnesses are installed; null (not known yet) is read as both, the stricter answer for Claude. */
@@ -41,7 +43,8 @@ export function harnessRuns(
     if (isCloud) return !installed.opencode;
     return true;
   }
-  if (provider === 'opencode') return model.kind === 'ollama' || isCloud;
+  if (provider === 'opencode')
+    return model.kind === 'ollama' || isCloud || (model.kind === 'openai-compatible' && !!model.credential_ref);
   if (provider === 'pi') return model.kind === 'ollama';
   return true;
 }
