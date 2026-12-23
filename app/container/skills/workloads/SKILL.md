@@ -315,13 +315,19 @@ An app that can't reach its own address needs the key as a file in the project.
 It never receives the visitor's own credentials or cookies from elsewhere.
 Serve plain HTTP on the port you publish; the address is HTTPS for people.
 
+**When it matters who is calling, check the token.** That is any app with admin
+pages, personal data, or anything one person may do and another may not. On
+every request, on the server: verify the `X-NanoClaw-Identity` signature with
+the key, that `aud` is the app's own hostname and that it has not expired, and
+take the person from it. Refuse the request when any of that fails, or when the
+key can't be read. `X-NanoClaw-User` and `X-NanoClaw-Name` alone are for
+display, such as a greeting.
+
 An app with its own sign-in (Entra/MSAL, OAuth) doesn't need it here: people
 are already signed in to NanoClaw. If the project also runs elsewhere with
 a real sign-in, add a switch only the workload sets (an environment value,
-off by default) that skips it. When the switch is on, the app must check
-`X-NanoClaw-Identity` (signature, its own hostname, expiry) and read the
-person from that token, never trust `X-NanoClaw-User` alone; keep the real
-sign-in for the other environments.
+off by default) that skips it. When the switch is on, the app checks the token
+as above; keep the real sign-in for the other environments.
 
 ## Operating it
 
