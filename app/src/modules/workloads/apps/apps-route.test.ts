@@ -17,7 +17,7 @@ const publish = await import('../publish.js');
 const apps = await import('./index.js');
 const { registerPublishingRoute, publishingRoute } = await import('../gateway/publishing.js');
 const { insertWorkload, updateWorkload } = await import('../store.js');
-const { findRouteByApp, updateRoute } = await import('../routes.js');
+const { findRouteByApp, insertRoute, updateRoute } = await import('../routes.js');
 const gw = await import('../../../channels/webchat/gateway/store.js');
 const { authorize } = await import('../../../channels/webchat/gateway/authorize.js');
 
@@ -129,7 +129,7 @@ describe('the apps route', () => {
     await updateRoute(r.id, { who: 'only-me', ownerUserId: 'webchat:mia@example.com' });
     expect((await authorize(g, caller('webchat:mia@example.com'), noRoles)).ok).toBe(true);
     expect((await authorize(g, caller('webchat:sam@example.com'), noRoles)).ok).toBe(false);
-    // A service token for the route is still its own grant; a header from another kind counts for nothing here.
+    // A header from another kind counts for nothing here.
     expect(
       await publishingRoute('apps')!.identify(
         { headers: { 'tailscale-user-login': 'sam' }, peer: '127.0.0.1' },
@@ -144,6 +144,49 @@ describe('the apps route', () => {
 
     await unexpose.handler(unexpose.parseArgs({ group: 'ag-1', app: 'majorlogs' }), host);
     expect(await gw.listRoutes()).toEqual([]);
+  });
+
+  it('takes over a name whose app is gone, instead of failing on its left-over route', async () => {
+    await workload('majorlogs');
+    await gw.createRoute(
+      { hostname: 'majorlogs.apps.internal', target: '198.18.9.9:80', allow: { workloadApp: 'gone' }, minAuth: 'any' },
+      null,
+    );
+    await expose.handler(
+      expose.parseArgs({ group: 'ag-1', name: 'majorlogs', service: 'web', port: 80, reason: 'x' }),
+      host,
+    );
+    const r = (await findRouteByApp('majorlogs'))!;
+    expect((await gw.listRoutes()).map((g) => [g.target, g.allow])).toEqual([
+      ['198.18.0.10:80', { workloadApp: r.id }],
+    ]);
+  });
+
+  it('asking again leaves an app on the route it is on, unless another is named', async () => {
+    registerPublishingRoute({
+      kind: 'tailnet',
+      label: 'your tailnet',
+      enabled: async () => true,
+      hostnameFor: async (a) => `${a}.tail1.ts.net`,
+      identify: async () => null,
+      ownEdge: true,
+    });
+    const w = await workload('majorlogs');
+    await insertRoute({
+      app: 'majorlogs',
+      workloadId: w!.id,
+      agentGroupId: 'ag-1',
+      service: 'web',
+      port: 80,
+      kind: 'tailnet',
+      who: 'agent-members',
+      ownerUserId: null,
+      ticket: null,
+      createdBy: 'host',
+    });
+    expect((await publish.pickRoute(undefined, 'majorlogs')).kind).toBe('tailnet');
+    expect((await publish.pickRoute('apps', 'majorlogs')).kind).toBe('apps');
+    expect((await publish.pickRoute(undefined, 'another')).kind).toBe('apps');
   });
 
   it('follows the service when its address moves', async () => {

@@ -184,6 +184,21 @@ describe('remaking a legacy network', () => {
     expect(calls.some((c) => c[1] === 'disconnect' || c[1] === 'rm')).toBe(false);
   });
 
+  it('when a container cannot be taken off, the ones already off go back on and nothing is removed', async () => {
+    const ctrs: Record<string, Ctr> = {
+      a: { name: 'a', running: true, net: { IPAMConfig: { IPv4Address: '198.18.7.130' }, Aliases: ['a'] } },
+      b: { name: 'b', running: true, net: { IPAMConfig: { IPv4Address: '198.18.7.131' }, Aliases: ['b'] } },
+    };
+    const { docker, calls } = fakeDocker(legacy(), ctrs);
+    const stuck: DockerRun = (args) =>
+      args[1] === 'disconnect' && args[4] === 'b' ? Promise.reject(new Error('daemon busy')) : docker(args);
+    await expect(remakeIfLegacy(IDX, stuck)).rejects.toThrow('daemon busy');
+    expect(ctrs.a.net?.IPAMConfig?.IPv4Address).toBe('198.18.7.130');
+    expect(ctrs.b.net?.IPAMConfig?.IPv4Address).toBe('198.18.7.131');
+    expect(calls.some((c) => c[1] === 'rm')).toBe(false);
+    expect(calls.filter((c) => c[1] === 'connect')).toHaveLength(1);
+  });
+
   it('when the new network cannot be made, says so and leaves the containers waiting for the next deploy', async () => {
     const ctrs: Record<string, Ctr> = {
       web: { name: 'w', running: false, net: { IPAMConfig: { IPv4Address: '198.18.7.130' }, Aliases: [] } },

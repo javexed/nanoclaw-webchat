@@ -46,7 +46,7 @@ import {
   TOKEN_MAX_MS,
   verifyAppToken,
 } from './app-token.js';
-import { __resetJarsForTest, clearJarsForRoute, clearJarsForUser, cookieHeader, storeCookies } from './cookie-jar.js';
+import { __resetJarsForTest, clearJarsForUser, cookieHeader, storeCookies } from './cookie-jar.js';
 import {
   allowedRequestHeaders,
   handleAppEntry,
@@ -1078,15 +1078,14 @@ describe('the cookie jar', () => {
     expect(cookieHeader('r', 'u', '/', now)!.split('; ')).toHaveLength(50);
   });
 
-  it('is cleared with its route and when the person signs out', () => {
+  it('is cleared when the person signs out', () => {
     storeCookies('r1', 'u1', 'a=1; Path=/', '/');
     storeCookies('r2', 'u1', 'a=1; Path=/', '/');
     storeCookies('r1', 'u2', 'a=1; Path=/', '/');
-    clearJarsForRoute('r1');
-    expect(cookieHeader('r1', 'u2', '/')).toBeNull();
-    expect(cookieHeader('r2', 'u1', '/')).toBe('a=1');
     clearJarsForUser('u1');
+    expect(cookieHeader('r1', 'u1', '/')).toBeNull();
     expect(cookieHeader('r2', 'u1', '/')).toBeNull();
+    expect(cookieHeader('r1', 'u2', '/')).toBe('a=1');
   });
 });
 

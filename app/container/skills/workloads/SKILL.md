@@ -274,7 +274,8 @@ To publish a workload that already runs:
 - `ncl workloads expose --name myapp --service web --port 8080 --reason "<what people use it for>"`
   — asks an owner (approval card). Options: `--app <name>` (the first part of
   its address; default the workload's name), `--route tailnet|cloudflare|port|apps`
-  (needed only when more than one is on), `--who agent-members|only-me|signed-in`
+  (leave it out unless the person asked for one; if NanoClaw can't choose, it
+  says so. An app that is published already stays where it is), `--who agent-members|only-me|signed-in`
   (default `agent-members`: everyone who may use you; `only-me` is the person
   who approves the card). On `cloudflare` and `apps`
   also `--who specific --emails a@example.com,b@example.com` (named people,
@@ -296,17 +297,23 @@ live. A state starting `not reachable:` says what is wrong — pass it on.
 
 - is served at that path: use relative links, or read the prefix from
   `X-Forwarded-Prefix` (`/apps/<name>`);
-- always runs sandboxed: browser storage and cookies are its own, kept apart
-  from NanoClaw's, and NanoClaw's API is out of reach. There is no way to turn
-  that off, so build the app to work inside it;
+- always runs sandboxed, with NanoClaw's API out of reach. There is no way to
+  turn that off, so build the app to work inside it;
+- **loses browser storage on every reload** (`localStorage`, `sessionStorage`;
+  no IndexedDB, no service worker). Keep anything worth keeping on the app's
+  server. Its cookies last until NanoClaw restarts;
+- can't serve an HTML page or a style sheet over 1 MB (the person sees an
+  error). Split it, or put large data in its own request;
 - shows a "Leaving to <host>" page with a link when it redirects to another site.
 
 Your app learns who is calling from request headers: `X-NanoClaw-User` (their
 sign-in name), `X-NanoClaw-Name`, and `X-NanoClaw-Identity` (a signed token
 for the app's own hostname, valid two minutes; the public key is at
-`/.nanoclaw/jwks.json` on the app's address). It never receives the visitor's
-own credentials or cookies from elsewhere. Serve plain HTTP on the port you
-publish; the address is HTTPS for people.
+`/.nanoclaw/jwks.json` on the app's address). On the `apps` route the key is at
+`/apps/<name>/.nanoclaw/jwks.json` and the hostname is `<name>.apps.internal`.
+An app that can't reach its own address needs the key as a file in the project.
+It never receives the visitor's own credentials or cookies from elsewhere.
+Serve plain HTTP on the port you publish; the address is HTTPS for people.
 
 An app with its own sign-in (Entra/MSAL, OAuth) doesn't need it here: people
 are already signed in to NanoClaw. If the project also runs elsewhere with

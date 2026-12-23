@@ -113,11 +113,12 @@ const ROUTE_SWITCH: Record<string, string> = {
 const NONE_ON = 'no publishing route is on on this host: an owner can turn one on in Admin → Publishing';
 
 /**
- * The publishing route to use: the one asked for, else /apps/ when it is on,
- * else the only one that is on. Refused while it is off. Refusals name only
- * the routes that are on.
+ * The publishing route to use: the one asked for, else the one the app
+ * (`app`: its name) is already on, else /apps/ when it is on, else the only
+ * one that is on. Refused while it is off. Refusals name only the routes that
+ * are on.
  */
-export async function pickRoute(asked?: string): Promise<PublishingRoute> {
+export async function pickRoute(asked?: string, app?: string): Promise<PublishingRoute> {
   const on = await enabledRoutes();
   const onWords = on.map((r) => r.kind).join(' or ');
   if (asked !== undefined && !isRouteKind(asked))
@@ -129,8 +130,11 @@ export async function pickRoute(asked?: string): Promise<PublishingRoute> {
         : `the ${asked} route is not on on this host: an owner can turn on ${ROUTE_SWITCH[asked]} in Admin → Publishing`,
     );
   if (!on.length) throw new Error(NONE_ON);
-  const route = asked ? on.find((r) => r.kind === asked)! : (on.find((r) => r.kind === 'apps') ?? on[0]);
-  if (!asked && on.length > 1 && route.kind !== 'apps') throw new Error(`--route is required: ${onWords}`);
+  // Published already: asking again must not move it to another address.
+  const now = asked || !app ? undefined : (await findRouteByApp(app))?.kind;
+  const kept = on.find((r) => r.kind === (asked ?? now));
+  const route = kept ?? on.find((r) => r.kind === 'apps') ?? on[0];
+  if (!kept && on.length > 1 && route.kind !== 'apps') throw new Error(`--route is required: ${onWords}`);
   // /apps/ is served by the web chat's bridge; the others by the app gateway.
   if (!route.ownEdge) {
     const g = gatewayState();
@@ -183,7 +187,7 @@ export async function planAccess(
 
 /** Everything that can be refused before an owner sees a card; re-run right before the change. */
 export async function planExpose(agentGroupId: string, i: ExposeInput): Promise<ExposePlan> {
-  const route = await pickRoute(i.route);
+  const route = await pickRoute(i.route, i.app || i.name);
   const w = await findWorkload(agentGroupId, i.name);
   if (!w) throw new Error(`you have no workload named "${i.name}"`);
   const addr = w.addresses[i.service];

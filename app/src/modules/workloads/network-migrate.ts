@@ -124,9 +124,13 @@ export async function migrateLegacyNetwork(
     throw new Error(
       `workload network ${name} needs remaking, but ${clash.name} holds ${gateway}: remove that container, then deploy again`,
     );
-  for (const c of on) await docker(['network', 'disconnect', '-f', name, c.id]);
   let made = false;
+  const off: Attached[] = [];
   try {
+    for (const c of on) {
+      await docker(['network', 'disconnect', '-f', name, c.id]);
+      off.push(c);
+    }
     await docker(['network', 'rm', name]);
     await create().catch((err) => {
       throw new Error(
@@ -137,7 +141,7 @@ export async function migrateLegacyNetwork(
   } finally {
     // Put every container back: on the new network, or on the old one when it could not be removed.
     const failed: string[] = [];
-    for (const c of on)
+    for (const c of off)
       await connect(docker, name, c).catch((err) => {
         failed.push(c.name);
         log.warn('Workload network: container not reconnected', {

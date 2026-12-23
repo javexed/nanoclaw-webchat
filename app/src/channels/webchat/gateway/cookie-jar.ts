@@ -106,10 +106,6 @@ export function cookieHeader(routeId: string, userId: string, requestPath: strin
   return live.length ? live.map((c) => `${c.name}=${c.value}`).join('; ') : null;
 }
 
-export function clearJarsForRoute(routeId: string): void {
-  for (const k of [...jars.keys()]) if (k.startsWith(`${routeId}\0`)) jars.delete(k);
-}
-
 export function clearJarsForUser(userId: string): void {
   for (const k of [...jars.keys()]) if (k.endsWith(`\0${userId}`)) jars.delete(k);
 }

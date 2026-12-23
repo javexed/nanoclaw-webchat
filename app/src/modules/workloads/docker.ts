@@ -334,6 +334,8 @@ export function dockerEnv(env: NodeJS.ProcessEnv = process.env, configDir = dock
   return {
     ...Object.fromEntries(keep.filter((k) => env[k] !== undefined).map((k) => [k, env[k]])),
     DOCKER_CONFIG: configDir,
+    // buildx would run this host's git inside the build context, a repository the agent wrote.
+    BUILDX_GIT_INFO: 'false',
   };
 }
 
@@ -730,6 +732,10 @@ export async function refuseReservedImageLabels(images: string[]): Promise<void>
 
 /** Drop this stack's replaced (untagged) images: they would only fill the disk. */
 export async function pruneOldImages(w: Workload): Promise<void> {
+  // What it now runs is under the new name: the old one would keep the replaced image. One in use is left.
+  for (const [name, svc] of Object.entries(w.stack.compose.services))
+    if (svc.build !== undefined && w.node === LOCAL_NODE)
+      await dockerOn(w.node, ['image', 'rm', legacyBuiltImageName(w, name)]).catch(() => undefined);
   await dockerOn(w.node, [
     'image',
     'prune',

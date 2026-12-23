@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../session-manager.js', () => ({ writeSessionMessage: vi.fn() }));
 
+import { log } from '../../log.js';
 import { queueRateLimitResume, RESUME_DELAY_MS } from './rate-limit-resume.js';
 
 const NOW = Date.parse('2026-10-08T20:00:00.000Z');
@@ -31,6 +32,12 @@ describe('resuming after a rate limit', () => {
     const write = vi.fn(async () => {
       throw new Error('UNIQUE constraint failed');
     });
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
     await expect(queueRateLimitResume(target, NOW, write)).resolves.toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+    // Any other failure means nothing will resume, though the person was told so.
+    await queueRateLimitResume(target, NOW, async () => Promise.reject(new Error('disk full')));
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 });

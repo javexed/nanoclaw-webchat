@@ -222,6 +222,8 @@ export function setupWebSocket(
   wss.on('close', () => clearInterval(pingTimer));
 
   server.on('upgrade', (req, socket, head) => {
+    // First: a connection reset during any wait below would otherwise be uncaught, and end the process.
+    socket.on('error', () => socket.destroy());
     void (async () => {
       // Published apps' sockets (gateway/paths.ts): their token is their only
       // credential and their page is opaque (Origin: null), so they come

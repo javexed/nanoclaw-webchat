@@ -18,7 +18,9 @@ docs cover the harder subsystems in depth:
 - Local-model routing: [llm-router.md](design/llm-router.md), [auto-routing.md](design/auto-routing.md)
 
 Ships **disabled by default** — the adapter factory returns `null` unless
-`WEBCHAT_ENABLED=true`.
+`WEBCHAT_ENABLED=true`. When the connection drops, the page can ask two outside
+hosts whether the internet or NanoClaw is down: off unless
+`WEBCHAT_INTERNET_PROBE=1`.
 
 ## Architecture
 

@@ -922,6 +922,12 @@ export function warnIfAutoProxyTrust(): void {
         'Never combine this with excluding /apps/* from the front door sign-in (EasyAuth excludedPaths).',
     );
   }
+  if (appPathsOn() && !unsignedProxyTrust() && proxyCfg().raw && !oidcCfg().enabled && !cfAccessCfg().enabled)
+    log.warn(
+      'Webchat: with WEBCHAT_APP_PATHS=1 the trusted proxy’s unsigned identity headers are not believed, and no signed ' +
+        'sign-in (OIDC, Cloudflare Access) is set up: people signed in by the proxy are refused. Set one up, or set ' +
+        'WEBCHAT_TRUSTED_PROXY_UNSIGNED=1 if the proxy signs in every path, /apps/* included.',
+    );
   if (proxyCfg().raw !== 'auto') return;
   if (cfAccessCfg().enabled) {
     log.warn(

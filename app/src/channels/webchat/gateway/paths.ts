@@ -47,6 +47,8 @@ import { authorize, type Caller } from './authorize.js';
 import { cookieHeader, storeCookies } from './cookie-jar.js';
 import { FONT_MAX_BYTES, FONT_SHEET_MAX_CHARS, appPathOf, embedFonts, fetchAppFont } from './font-embed.js';
 import { identityHeaders } from '../../../modules/workloads/gateway/internal.js';
+import { jwks } from '../../../modules/workloads/gateway/keys.js';
+import { noteOpened } from '../../../modules/workloads/opened.js';
 import { appRelayOn, AT_SHIM_JS, RELAY_SHIM_JS } from './relay.js';
 import { isLive, listRoutes, type GatewayRoute } from './store.js';
 
@@ -376,18 +378,22 @@ export function readEnvelope(query: string, reqMethod: string | undefined): Enve
 const ALLOW_SOCKET = /^(sec-websocket-key|sec-websocket-version|sec-websocket-protocol|sec-websocket-extensions)$/;
 
 /**
- * Authorization is the app's own (its page sets it): the sign-in proxy and
- * NanoClaw's bearer never reach /apps/ in a browser. Pure.
+ * Authorization is the app's own (its page sets it): NanoClaw's bearer never
+ * reaches /apps/ in a browser. Behind a sign-in proxy (`proxied`) a Basic
+ * password is dropped: the browser may be attaching the proxy's own. Pure.
  */
 export function allowedRequestHeaders(
   headers: IncomingMessage['headers'],
-  opts: { socket?: boolean } = {},
+  opts: { socket?: boolean; proxied?: boolean } = {},
 ): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(headers)) {
     if (v === undefined) continue;
     const key = k.toLowerCase();
     if (!ALLOW_REQUEST.test(key) && !(opts.socket && ALLOW_SOCKET.test(key))) continue;
+    // A handshake has no body: a length would make the app read the socket's bytes as one.
+    if (opts.socket && key.startsWith('content-')) continue;
+    if (opts.proxied && key === 'authorization' && /^\s*basic(\s|$)/i.test(String(v))) continue;
     out[key] = Array.isArray(v) ? v.join(', ') : v;
   }
   return out;
@@ -674,6 +680,27 @@ export const appCspKept = (csp: string): string =>
     .filter(Boolean)
     .join(', ');
 
+/**
+ * A page or style sheet as text, in the encoding a browser would read it in:
+ * its byte order mark, its Content-Type, what it says itself, else UTF-8. It
+ * is always sent on as UTF-8. Pure.
+ */
+export function decodeText(body: Buffer, contentType: string, kind: 'html' | 'css'): string {
+  const head = body.subarray(0, 1024).toString('latin1');
+  const own = kind === 'css' ? /^@charset "([^"]+)";/ : /<meta\b[^>]*?\bcharset\s*=\s*["']?\s*([\w.:-]+)/i;
+  const label =
+    (/^\xfe\xff/.test(head) && 'utf-16be') ||
+    (/^\xff\xfe/.test(head) && 'utf-16le') ||
+    (/^\xef\xbb\xbf/.test(head) && 'utf-8') ||
+    /;\s*charset\s*=\s*"?([\w.:-]+)/i.exec(contentType)?.[1] ||
+    own.exec(head)?.[1];
+  try {
+    return new TextDecoder(label || 'utf-8').decode(body);
+  } catch {
+    return body.toString('utf-8'); // a name no decoder knows
+  }
+}
+
 /** Headers on every response under /apps/, ours or the app's. */
 function appHeaders(req: IncomingMessage): Record<string, string> {
   const h: Record<string, string> = {
@@ -746,6 +773,9 @@ const isNavigation = (req: IncomingMessage): boolean =>
   (req.method === 'GET' || req.method === 'HEAD') &&
   (String(req.headers['sec-fetch-mode'] ?? '') === 'navigate' ||
     (!req.headers['sec-fetch-mode'] && String(req.headers.accept ?? '').includes('text/html')));
+
+/** What a browser shows as a page that can draw anything: HTML, and XML (XHTML and SVG run scripts too). */
+const PAGE_TYPE = /^\s*(text\/html|(text|application)\/xml|[a-z]+\/[\w.-]+\+xml)\s*(;|$)/i;
 
 /** A page load in the frame under the bar: it can't be sent to the entry page. */
 const isFramed = (req: IncomingMessage): boolean => req.headers['sec-fetch-dest'] === 'iframe';
@@ -929,6 +959,9 @@ export async function handleAppPath(req: IncomingMessage, res: ServerResponse): 
   const route = routeForName(name, await listRoutes());
   if (!route) return (trace(req, name, 'not published'), sendApp(req, res, 404, 'This app is not published.'));
 
+  // The public key X-NanoClaw-Identity verifies against: the same for every app, and no secret.
+  if (m[2] === '/.nanoclaw/jwks.json' && (req.method === 'GET' || req.method === 'HEAD'))
+    return sendApp(req, res, 200, JSON.stringify(jwks()), { 'Content-Type': 'application/json' });
   // No service worker under /apps/: one would outlive the app's token.
   if (req.headers['service-worker'] !== undefined) return sendApp(req, res, 403, 'Not allowed.');
   const t = TOKEN_RE.exec(m[2]);
@@ -961,6 +994,8 @@ export async function handleAppPath(req: IncomingMessage, res: ServerResponse): 
   // The allow list as it is now, not as it was when the token was minted.
   const decision = await authorize(route, caller, authDeps);
   if (!decision.ok) return (trace(req, name, 'no access'), sendApp(req, res, 403, 'No access to this app.'));
+  // An app people open is renewed before it expires.
+  if (route.allow.workloadApp !== undefined) void noteOpened(route.allow.workloadApp);
   const base = `${prefix}/~${token}`;
 
   const envelope = appPathsEdgeCookies() ? readEnvelope(query, req.method) : null;
@@ -985,13 +1020,20 @@ export async function handleAppPath(req: IncomingMessage, res: ServerResponse): 
 
   const navigation = isNavigation(req);
   const headers: Record<string, string> = {
-    ...allowedRequestHeaders(req.headers),
+    ...allowedRequestHeaders(req.headers, { proxied: viaTrustedProxy(req) }),
     ...forwardHeaders(req, route, caller, base, rest),
     // Pages are rewritten: ask for them uncompressed.
     'accept-encoding': 'identity',
     // The real content type and the app's headers (validated in readEnvelope).
     ...(envelope ? envelope.headers : {}),
   };
+  // A body without a length is sent on chunked. Node does not frame one by itself
+  // for GET, HEAD, DELETE or OPTIONS: the app would read it as a second request,
+  // with whatever identity headers its sender wrote.
+  if (req.headers['transfer-encoding'] !== undefined) {
+    delete headers['content-length'];
+    headers['transfer-encoding'] = 'chunked';
+  }
   // A page is always fetched and rewritten fresh.
   if (navigation) {
     delete headers['if-none-match'];
@@ -1047,6 +1089,8 @@ export async function handleAppPath(req: IncomingMessage, res: ServerResponse): 
     trace(req, name, 'busy (requests)', { user: caller.userId });
     return sendApp(req, res, 503, 'Busy: try again.', { 'Retry-After': '2' });
   }
+  // Gone while this waited: 'close' has been and gone, and nothing else would give the slot back.
+  if (res.destroyed) return (upstreamFree(), true);
   res.once('close', upstreamFree);
 
   await new Promise<void>((resolve) => {
@@ -1058,183 +1102,216 @@ export async function handleAppPath(req: IncomingMessage, res: ServerResponse): 
         path: `${rest}${stripStartParam(appQuery)}`,
         headers,
         timeout: UPSTREAM_TIMEOUT_MS,
-        ...(tunnel ? { createConnection: () => tunnel() as never } : {}),
+        // A connection of its own: no two people's requests ever share one.
+        ...(tunnel ? { createConnection: () => tunnel() as never } : { agent: false }),
       },
       (r) => {
-        storeCookies(route.id, caller.userId, r.headers['set-cookie'], rest);
-        const out: Record<string, string | string[]> = {};
-        for (const [k, v] of Object.entries(r.headers)) if (v !== undefined && keptResponseHeader(k)) out[k] = v;
-        // Every answer here is one person's: never shared, and kept nowhere unless the app says how.
-        out['cache-control'] =
-          typeof out['cache-control'] === 'string' ? privateCache(out['cache-control']) : 'private, no-store';
-        if (typeof r.headers.location === 'string') {
-          const loc = rewriteLocation(r.headers.location, locCtx);
-          if (loc === null) {
-            r.resume();
-            log.warn('App path: refused a redirect out of the app', { app: name, route: route.id });
-            sendApp(req, res, 502, 'The app tried to redirect somewhere it may not.');
-            return resolve();
-          }
-          if (!loc.startsWith('/')) {
-            // Off NanoClaw's host: a page of ours that says where, never a redirect of its own.
-            r.resume();
-            trace(req, name, 'leaving page', { user: caller.userId });
-            sendApp(req, res, 200, leavingPage(loc), { 'Content-Type': 'text/html; charset=utf-8' });
-            return resolve();
-          }
-          out.location = loc;
-        }
-        const ours = appHeaders(req);
-        const appCsp = [r.headers['content-security-policy'] ?? []].flat().map(appCspKept).filter(Boolean);
-        // Ours goes alongside any the app sends: browsers enforce every policy.
-        out['content-security-policy'] = [ours['Content-Security-Policy'], ...appCsp];
-        for (const [k, v] of Object.entries(ours)) if (k !== 'Content-Security-Policy') out[k.toLowerCase()] = v;
-        clearNanoClawHeaders(res);
-        const type = String(r.headers['content-type'] ?? '');
-        // A page opened on its own (a new tab): under the bar, its token out of the address bar
-        // (only when the browser says so). A file or a download is served as it is.
-        if (
-          isOwnPageLoad(req) &&
-          /^text\/html/i.test(type) &&
-          !/^attachment/i.test(String(out['content-disposition'] ?? ''))
-        ) {
+        try {
+          answer(r);
+        } catch (err) {
+          // Thrown here, it would be uncaught and end the process.
           r.destroy();
-          entry(rest);
-          return resolve();
+          badAnswer(String(err).slice(0, 200));
         }
-        const rewrite =
-          method !== 'HEAD' && !r.headers['content-encoding']
-            ? /^text\/html/i.test(type)
-              ? 'html'
-              : /^text\/css/i.test(type)
-                ? 'css'
-                : null
-            : null;
-        if (rewrite) {
-          if (Number(r.headers['content-length'] ?? 0) > MAX_REWRITE_BYTES) {
-            r.destroy();
-            log.warn('App path: page too large to rewrite', { app: name, route: route.id, limit: MAX_REWRITE_BYTES });
-            sendApp(req, res, 502, 'This page is too large to open here.');
-            return resolve();
-          }
-          // The response stays unread (nothing buffered) until a slot is free.
-          void takeRewriteSlot(slotKey).then((free) => {
-            if (!free) {
-              r.destroy();
-              trace(req, name, 'busy', { user: caller.userId });
-              sendApp(req, res, 503, 'Busy: try again.', { 'Retry-After': '2' });
-              return resolve();
-            }
-            let settled = false;
-            const finish = (status: number | null, message = ''): void => {
-              if (settled) return;
-              settled = true;
-              clearTimeout(deadline);
-              free();
-              if (status !== null) {
-                r.destroy();
-                if (res.headersSent) res.destroy();
-                else sendApp(req, res, status, message);
-              }
-              resolve();
-            };
-            const tooBig = (): void => {
-              log.warn('App path: page too large to rewrite', { app: name, route: route.id, limit: MAX_REWRITE_BYTES });
-              finish(502, 'This page is too large to open here.');
-            };
-            const deadline = setTimeout(() => {
-              log.warn('App path: page too slow to arrive', { app: name, route: route.id });
-              finish(504, 'The app is too slow.');
-            }, timing.rewriteDeadlineMs);
-            deadline.unref?.();
-            const chunks: Buffer[] = [];
-            let size = 0;
-            r.on('data', (c: Buffer) => {
-              if (settled) return;
-              size += c.length;
-              if (size > MAX_REWRITE_BYTES) return tooBig();
-              chunks.push(c);
-            });
-            r.on('end', () => void endRewrite().catch(() => finish(502, 'This page could not be opened here.')));
-            const endRewrite = async (): Promise<void> => {
-              if (settled) return;
-              let body: Buffer;
-              let embedded = 0;
-              try {
-                let text = Buffer.concat(chunks).toString('utf-8');
-                chunks.length = 0;
-                // Edge cookies: the browser fetches fonts without credentials, so
-                // the front door's sign-in stops them. Put the app's own fonts in
-                // the sheet (fetched from its upstream as this person). Their
-                // bytes have their own cap (FONT_SHEET_MAX_CHARS), on top of
-                // MAX_REWRITTEN_BYTES; a font that does not fit stays a URL.
-                if (rewrite === 'css' && appPathsEdgeCookies()) {
-                  const sheetPath = rest;
-                  const fonts = await embedFonts(
-                    text,
-                    (ref) => appPathOf(ref, sheetPath, route.hostname),
-                    (path) =>
-                      fetchAppFont(
-                        {
-                          routeId: route.id,
-                          host,
-                          port,
-                          tunnel,
-                          headers: (p) => ({
-                            ...allowedRequestHeaders(req.headers),
-                            ...forwardHeaders(req, route, caller, base, p),
-                          }),
-                        },
-                        path,
-                      ),
-                    {
-                      perFont: FONT_MAX_BYTES,
-                      perSheet: FONT_SHEET_MAX_CHARS,
-                      stopAt: Date.now() + timing.rewriteDeadlineMs / 2,
-                    },
-                  );
-                  if (settled) return;
-                  text = fonts.css;
-                  embedded = fonts.embedded;
-                  if (embedded) trace(req, name, `fonts embedded (${embedded} chars)`, { user: caller.userId });
-                }
-                text = rootPaths(text, base, route.hostname, rewrite, MAX_REWRITTEN_BYTES + embedded);
-                if (rewrite === 'html') {
-                  const cred = appPathsEdgeCookies();
-                  text = withShim(cred ? credentialed(text) : text, base, cred, cred && appRelayOn());
-                }
-                body = Buffer.from(text, 'utf-8');
-              } catch (err) {
-                if (err instanceof RewriteTooLarge) return tooBig();
-                log.warn('App path: rewrite failed', { app: name, err: String(err).slice(0, 200) });
-                return finish(502, 'This page could not be opened here.');
-              }
-              if (body.length > MAX_REWRITTEN_BYTES + embedded + 64 * 1024) return tooBig();
-              delete out['content-length'];
-              delete out['etag'];
-              delete out['last-modified'];
-              out['content-length'] = String(body.length);
-              if (rewrite === 'html') out['cache-control'] = 'no-store';
-              trace(req, name, `forwarded ${r.statusCode} (${rewrite})`, { user: caller.userId });
-              res.writeHead(r.statusCode ?? 502, out);
-              res.end(body);
-              finish(null);
-            };
-            r.on('error', () => finish(502, 'The app is not answering.'));
-          });
-          return;
-        }
-        trace(req, name, `forwarded ${r.statusCode}`, {
-          user: caller.userId,
-          // A write from the relay's page has NanoClaw's origin; straight from the sandbox, "null".
-          ...(appRelayOn() && method !== 'GET' && method !== 'HEAD' ? { as: method, relay: fromThisOrigin(req) } : {}),
-        });
-        res.writeHead(r.statusCode ?? 502, out);
-        r.pipe(res);
-        r.on('end', resolve);
-        r.on('error', () => (res.destroy(), resolve()));
       },
     );
+    const badAnswer = (why: string): void => {
+      log.warn('App path: the answer could not be passed on', { app: name, route: route.id, why });
+      if (res.headersSent) res.destroy();
+      else sendApp(req, res, 502, 'The app gave a bad answer.');
+      resolve();
+    };
+    // "Switching protocols" to a plain request: nothing to pass on.
+    up.on('upgrade', (_r, s) => {
+      s.destroy();
+      badAnswer('unasked upgrade');
+    });
+    const answer = (r: IncomingMessage): void => {
+      // Until a handler of its own is on (a page may wait for a slot), a broken answer must not be uncaught.
+      r.on('error', () => undefined);
+      const status = r.statusCode ?? 0;
+      if (status < 200 || status > 599) throw new Error(`status ${status}`);
+      storeCookies(route.id, caller.userId, r.headers['set-cookie'], rest);
+      const out: Record<string, string | string[]> = {};
+      for (const [k, v] of Object.entries(r.headers)) if (v !== undefined && keptResponseHeader(k)) out[k] = v;
+      // Every answer here is one person's: never shared, and kept nowhere unless the app says how.
+      out['cache-control'] =
+        typeof out['cache-control'] === 'string' ? privateCache(out['cache-control']) : 'private, no-store';
+      if (typeof r.headers.location === 'string') {
+        const loc = rewriteLocation(r.headers.location, locCtx);
+        if (loc === null) {
+          r.resume();
+          log.warn('App path: refused a redirect out of the app', { app: name, route: route.id });
+          sendApp(req, res, 502, 'The app tried to redirect somewhere it may not.');
+          return resolve();
+        }
+        if (!loc.startsWith('/')) {
+          // Off NanoClaw's host: a page of ours that says where, never a redirect of its own.
+          r.resume();
+          trace(req, name, 'leaving page', { user: caller.userId });
+          sendApp(req, res, 200, leavingPage(loc), { 'Content-Type': 'text/html; charset=utf-8' });
+          return resolve();
+        }
+        out.location = loc;
+      }
+      const ours = appHeaders(req);
+      const appCsp = [r.headers['content-security-policy'] ?? []].flat().map(appCspKept).filter(Boolean);
+      // Ours goes alongside any the app sends: browsers enforce every policy.
+      out['content-security-policy'] = [ours['Content-Security-Policy'], ...appCsp];
+      for (const [k, v] of Object.entries(ours)) if (k !== 'Content-Security-Policy') out[k.toLowerCase()] = v;
+      clearNanoClawHeaders(res);
+      const type = String(r.headers['content-type'] ?? '');
+      // A page opened on its own (a new tab): under the bar, its token out of the address bar
+      // (only when the browser says so). A file or a download is served as it is.
+      if (
+        isOwnPageLoad(req) &&
+        PAGE_TYPE.test(type) &&
+        !/^attachment/i.test(String(out['content-disposition'] ?? ''))
+      ) {
+        r.destroy();
+        entry(rest);
+        return resolve();
+      }
+      const rewrite =
+        method !== 'HEAD' && !r.headers['content-encoding']
+          ? /^text\/html/i.test(type)
+            ? 'html'
+            : /^text\/css/i.test(type)
+              ? 'css'
+              : null
+          : null;
+      if (rewrite) {
+        if (Number(r.headers['content-length'] ?? 0) > MAX_REWRITE_BYTES) {
+          r.destroy();
+          log.warn('App path: page too large to rewrite', { app: name, route: route.id, limit: MAX_REWRITE_BYTES });
+          sendApp(req, res, 502, 'This page is too large to open here.');
+          return resolve();
+        }
+        // The response stays unread (nothing buffered) until a slot is free.
+        void takeRewriteSlot(slotKey).then((free) => {
+          if (!free) {
+            r.destroy();
+            trace(req, name, 'busy', { user: caller.userId });
+            sendApp(req, res, 503, 'Busy: try again.', { 'Retry-After': '2' });
+            return resolve();
+          }
+          // Gone while this waited: its end was missed.
+          if (r.destroyed || res.destroyed) {
+            free();
+            r.destroy();
+            res.destroy();
+            return resolve();
+          }
+          let settled = false;
+          const finish = (status: number | null, message = ''): void => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(deadline);
+            free();
+            if (status !== null) {
+              r.destroy();
+              if (res.headersSent) res.destroy();
+              else sendApp(req, res, status, message);
+            }
+            resolve();
+          };
+          const tooBig = (): void => {
+            log.warn('App path: page too large to rewrite', { app: name, route: route.id, limit: MAX_REWRITE_BYTES });
+            finish(502, 'This page is too large to open here.');
+          };
+          const deadline = setTimeout(() => {
+            log.warn('App path: page too slow to arrive', { app: name, route: route.id });
+            finish(504, 'The app is too slow.');
+          }, timing.rewriteDeadlineMs);
+          deadline.unref?.();
+          const chunks: Buffer[] = [];
+          let size = 0;
+          r.on('data', (c: Buffer) => {
+            if (settled) return;
+            size += c.length;
+            if (size > MAX_REWRITE_BYTES) return tooBig();
+            chunks.push(c);
+          });
+          r.on('end', () => void endRewrite().catch(() => finish(502, 'This page could not be opened here.')));
+          const endRewrite = async (): Promise<void> => {
+            if (settled) return;
+            let body: Buffer;
+            let embedded = 0;
+            try {
+              let text = decodeText(Buffer.concat(chunks), type, rewrite);
+              chunks.length = 0;
+              // Edge cookies: the browser fetches fonts without credentials, so
+              // the front door's sign-in stops them. Put the app's own fonts in
+              // the sheet (fetched from its upstream as this person). Their
+              // bytes have their own cap (FONT_SHEET_MAX_CHARS), on top of
+              // MAX_REWRITTEN_BYTES; a font that does not fit stays a URL.
+              if (rewrite === 'css' && appPathsEdgeCookies()) {
+                const sheetPath = rest;
+                const fonts = await embedFonts(
+                  text,
+                  (ref) => appPathOf(ref, sheetPath, route.hostname),
+                  (path) =>
+                    fetchAppFont(
+                      {
+                        routeId: route.id,
+                        host,
+                        port,
+                        tunnel,
+                        headers: (p) => ({
+                          ...allowedRequestHeaders(req.headers, { proxied: viaTrustedProxy(req) }),
+                          ...forwardHeaders(req, route, caller, base, p),
+                        }),
+                      },
+                      path,
+                    ),
+                  {
+                    perFont: FONT_MAX_BYTES,
+                    perSheet: FONT_SHEET_MAX_CHARS,
+                    stopAt: Date.now() + timing.rewriteDeadlineMs / 2,
+                  },
+                );
+                if (settled) return;
+                text = fonts.css;
+                embedded = fonts.embedded;
+                if (embedded) trace(req, name, `fonts embedded (${embedded} chars)`, { user: caller.userId });
+              }
+              text = rootPaths(text, base, route.hostname, rewrite, MAX_REWRITTEN_BYTES + embedded);
+              if (rewrite === 'html') {
+                const cred = appPathsEdgeCookies();
+                text = withShim(cred ? credentialed(text) : text, base, cred, cred && appRelayOn());
+              }
+              body = Buffer.from(text, 'utf-8');
+            } catch (err) {
+              if (err instanceof RewriteTooLarge) return tooBig();
+              log.warn('App path: rewrite failed', { app: name, err: String(err).slice(0, 200) });
+              return finish(502, 'This page could not be opened here.');
+            }
+            if (body.length > MAX_REWRITTEN_BYTES + embedded + 64 * 1024) return tooBig();
+            delete out['content-length'];
+            delete out['etag'];
+            delete out['last-modified'];
+            out['content-length'] = String(body.length);
+            out['content-type'] = `text/${rewrite}; charset=utf-8`;
+            if (rewrite === 'html') out['cache-control'] = 'no-store';
+            trace(req, name, `forwarded ${r.statusCode} (${rewrite})`, { user: caller.userId });
+            res.writeHead(status, out);
+            res.end(body);
+            finish(null);
+          };
+          r.on('error', () => finish(502, 'The app is not answering.'));
+        });
+        return;
+      }
+      trace(req, name, `forwarded ${r.statusCode}`, {
+        user: caller.userId,
+        // A write from the relay's page has NanoClaw's origin; straight from the sandbox, "null".
+        ...(appRelayOn() && method !== 'GET' && method !== 'HEAD' ? { as: method, relay: fromThisOrigin(req) } : {}),
+      });
+      res.writeHead(status, out);
+      r.pipe(res);
+      r.on('end', resolve);
+      r.on('error', () => (res.destroy(), resolve()));
+    };
     let uploadTooLarge = false;
     up.on('timeout', () => up.destroy(new Error('timed out')));
     up.on('error', (err) => {
@@ -1323,7 +1400,7 @@ async function socketStillAllowed(
   if (!(await stillLive(claims))) return false;
   const route = routeForName(name, await listRoutes());
   if (!route || route.id !== routeId) return false;
-  if (caller.source !== 'token' && !(await getUser(caller.userId))) return false;
+  if (!(await getUser(caller.userId))) return false;
   return (await authorize(route, caller, authDeps)).ok;
 }
 
@@ -1363,14 +1440,17 @@ export async function handleAppSocket(req: IncomingMessage, socket: Duplex, head
   const base = `/apps/${name}/~${t[1]}`;
 
   const headers: Record<string, string> = {
-    ...allowedRequestHeaders(req.headers, { socket: true }),
+    ...allowedRequestHeaders(req.headers, { socket: true, proxied: viaTrustedProxy(req) }),
     ...forwardHeaders(req, route, caller, base, rest),
     upgrade: 'websocket',
     connection: 'Upgrade',
   };
   const { host, port } = target(route);
-  const tunnel = await workloadTunnel(host, port);
   if ((await workloadWaking(host)) || (await workloadDown(host))) return refuse('503 Service Unavailable');
+  const tunnel = await workloadTunnel(host, port);
+  // Gone while this waited: 'close' has been and gone, and nothing would close the app's side.
+  if (socket.destroyed) return true;
+  if (route.allow.workloadApp !== undefined) void noteOpened(route.allow.workloadApp);
   const socketFree = socketSlots.takeNow(`${caller.userId}\n${route.id}`, route.id);
   if (!socketFree)
     return (trace(req, name, 'busy (sockets)', { user: caller.userId }), refuse('503 Service Unavailable'));
@@ -1403,7 +1483,6 @@ export async function handleAppSocket(req: IncomingMessage, socket: Duplex, head
     trace(req, name, 'socket joined', { user: caller.userId });
     const lines = [`GET ${rest}${query} HTTP/1.1`, ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`)];
     up.write(`${lines.join('\r\n')}\r\n\r\n`);
-    if (head.length) up.write(head);
     // The app's handshake answer is not passed on: a fixed status line and
     // the handshake's own headers are, after checking every byte of it.
     let buf = Buffer.alloc(0);
@@ -1425,9 +1504,11 @@ export async function handleAppSocket(req: IncomingMessage, socket: Duplex, head
       const tail = buf.subarray(end + 4);
       if (tail.length) socket.write(tail);
       up.pipe(socket);
+      // Only now: before its 101, the app would read the browser's bytes as another request.
+      if (head.length) up.write(head);
+      socket.pipe(up);
     };
     up.on('data', onHead);
-    socket.pipe(up);
   };
   if (tunnel) setImmediate(joined);
   else up.once('connect', joined);

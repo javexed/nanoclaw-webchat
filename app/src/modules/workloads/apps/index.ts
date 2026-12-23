@@ -100,6 +100,15 @@ async function attach(r: AppRoute): Promise<void> {
     return;
   }
   if (!target) return; // created when the workload has an address (tickApps)
+  // Left over from an app since removed (appsNameRefusal let its name go): it still holds the host name.
+  const apps = await listRoutes();
+  for (const old of routes)
+    if (
+      label(old.hostname) === r.app &&
+      old.allow.workloadApp !== undefined &&
+      !apps.some((a) => a.id === old.allow.workloadApp)
+    )
+      await deleteGatewayRoute(old.id);
   await createGatewayRoute(
     { hostname: appsHostname(r.app), target, allow, minAuth: 'any' },
     `workload:${r.workloadId}`,

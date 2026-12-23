@@ -226,6 +226,8 @@ export function fetchAppFont(up: FontUpstream, path: string): Promise<Buffer | n
         const kept = cache.get(key);
         const headers: Record<string, string> = { ...up.headers(path), accept: '*/*', 'accept-encoding': 'identity' };
         for (const h of ['if-none-match', 'if-modified-since', 'range', 'if-range']) delete headers[h];
+        // This request has no body, whatever the one it is made for had.
+        for (const h of Object.keys(headers)) if (h.startsWith('content-')) delete headers[h];
         if (kept?.etag) headers['if-none-match'] = kept.etag;
         else if (kept?.modified) headers['if-modified-since'] = kept.modified;
         let done = false;
@@ -242,7 +244,7 @@ export function fetchAppFont(up: FontUpstream, path: string): Promise<Buffer | n
             method: 'GET',
             path,
             headers,
-            ...(up.tunnel ? { createConnection: () => up.tunnel!() as never } : {}),
+            ...(up.tunnel ? { createConnection: () => up.tunnel!() as never } : { agent: false }),
           },
           (res) => {
             if (res.statusCode === 304 && kept) return (res.resume(), end(kept.data));
