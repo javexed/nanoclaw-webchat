@@ -432,6 +432,8 @@ export interface WorkloadEgressTunnel {
   caller: WorkloadEgressCaller;
   host: string;
   port: number;
+  /** The address dialled (a name's resolved address), for the recheck. */
+  address?: string;
   upstream: Duplex;
 }
 
@@ -512,7 +514,12 @@ export async function serveWorkloadEgressClient(
     return refuse(`${req.host} could not be resolved`, { status: '502 Bad Gateway', record: false });
   }
   // The address checked is the one dialled: a second lookup cannot move it.
-  const listed = literal || resolvedAddressListed(req.host, address, req.port, caller.approved);
+  // A name's private address also has to be on the agent's list now, not only
+  // in the approved record: taking address:port off the list cuts the name too.
+  const listed =
+    literal ||
+    (resolvedAddressListed(req.host, address, req.port, caller.approved) &&
+      workloadEgressAllowed(address, req.port, caller.approved, mode, allowlist, own));
   if (!workloadAddressAllowed(address, listed, await (deps.forbidden ?? dockerSubnets)()))
     return refuse(
       `blocked by NanoClaw network policy: ${req.host} resolves to ${address}, which a workload may not reach (a private address must be listed as address:port itself)`,
@@ -520,7 +527,7 @@ export async function serveWorkloadEgressClient(
   const rawDial = deps.dial ?? connectTcp;
   const dial = async (a: string, p: number): Promise<Duplex> => {
     const upstream = await rawDial(a, p);
-    track?.({ caller, host: req.host, port: req.port, upstream });
+    track?.({ caller, host: req.host, port: req.port, address: a, upstream });
     return upstream;
   };
   if ('refused' in ollama) return serveOllama(client, req, head.rest, address, dial, refuse);
@@ -781,7 +788,14 @@ async function recheckPass(): Promise<number> {
           now.workloadId === t.caller.workloadId &&
           now.service === t.caller.service;
         const p = same ? await read(now.agentGroupId) : null;
-        permitted = !!p && workloadEgressAllowed(t.host, t.port, now!.approved, p.mode, p.allowlist, p.own);
+        permitted =
+          !!p &&
+          workloadEgressAllowed(t.host, t.port, now!.approved, p.mode, p.allowlist, p.own) &&
+          // A name that reached a private address: that address:port must still be allowed too.
+          (net.isIP(t.host) !== 0 ||
+            !t.address ||
+            !isLanV4(t.address) ||
+            workloadEgressAllowed(t.address, t.port, now!.approved, p.mode, p.allowlist, p.own));
       } catch (err) {
         log.warn('Workload egress: could not recheck a connection; keeping it until the next pass', {
           gateway,

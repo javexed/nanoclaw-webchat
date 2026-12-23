@@ -285,6 +285,13 @@ describe('the workload egress proxy', () => {
     expect(dialled).toEqual([]);
   });
 
+  it("refuses the name once its address:port is taken off the agent's list, though still approved", async () => {
+    caller!.approved.push('lan.example.com', '10.0.0.9:443');
+    deps.allowlist = async () => ['lan.example.com'];
+    expect(await ask('CONNECT lan.example.com:443 HTTP/1.1\r\n\r\n')).toContain('resolves to 10.0.0.9');
+    expect(dialled).toEqual([]);
+  });
+
   it('refuses metadata, loopback and this host even when the name and its address are listed', async () => {
     deps.mode = async () => 'open';
     for (const addr of ['169.254.169.254', '127.0.0.1', '100.96.1.2', '172.17.0.1', '198.18.0.10']) {
@@ -552,6 +559,19 @@ describe('open connections', () => {
     allowlist = [];
     expect(await recheckWorkloadEgress()).toBe(1);
     await t.closed;
+  });
+
+  it("close when a name's private address:port leaves the agent's list", async () => {
+    caller = { ...caller!, approved: [...caller!.approved, 'lan.example.com', '10.0.0.9:443'] };
+    allowlist = [...allowlist, 'lan.example.com', '10.0.0.9:443'];
+    const keep = await tunnel('api.example.com');
+    deps.resolve = async () => '10.0.0.9';
+    const t = await tunnel('lan.example.com');
+    expect(await recheckWorkloadEgress()).toBe(0);
+    allowlist = allowlist.filter((h) => h !== '10.0.0.9:443');
+    expect(await recheckWorkloadEgress()).toBe(1);
+    await t.closed;
+    expect(keep.sock.destroyed).toBe(false);
   });
 
   it('close when the service no longer runs', async () => {
