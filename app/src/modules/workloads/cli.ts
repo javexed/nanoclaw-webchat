@@ -121,7 +121,7 @@ export function cardReason(v: unknown): string {
  * agent's next commands queued behind it. So an agent's redeploy (and an
  * `up` that needs no card) is checked at once, built in the background, and
  * the result sent to the agent as a message. A second one while it builds is
- * refused (control.ts prepareRedeploy). Carried from fix/on-26 ed811f7d.
+ * refused (control.ts prepareRedeploy).
  */
 const backgroundDeploys = new Set<string>();
 async function deployInBackground(ctx: CallerContext, name: string, run: () => Promise<Workload>): Promise<string> {
