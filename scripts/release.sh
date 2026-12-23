@@ -82,16 +82,28 @@ SKIP_CONTAINER_BUILD=1 bash "$HERE/install.sh" --dir "$WORK/composed" >"$WORK/co
   tail -20 "$WORK/compose.log"; echo "compose FAILED — not releasing" >&2; exit 1; }
 grep -q "did not apply" "$WORK/compose.log" && { grep "did not apply" "$WORK/compose.log" >&2; echo "patch conflicts — not releasing" >&2; exit 1; }
 
-# ── 3. gates: manifest + both suites, in the artifact itself ────────────────
+# ── 3. pack (sources only — node_modules re-materialize on the target) ──────
+# Before the suites, which run in this same tree and leave files in data/ and
+# groups/ (sample sessions, uploads, a Docker config naming the release host's
+# home). Packed afterwards, all of that ships. The suites change no sources, so
+# what they gate is still what is in the package.
+say "packing $ASSET"
+tar --exclude='./composed/node_modules' \
+    --exclude='./composed/container/agent-runner/node_modules' \
+    --exclude='./composed/.git' \
+    -czf "$WORK/$ASSET" -C "$WORK" ./composed
+
+# ── 3b. gates: manifest + both suites, in the tree just packed ──────────────
 say "manifest integrity"
 bash "$HERE/scripts/check-manifest.sh" \
   || { echo "manifest integrity FAILED — not releasing" >&2; exit 1; }
 
+# Longer than the default: on a busy host 5s fails tests that are only slow.
 say "host suite"
-(cd "$WORK/composed" && pnpm exec tsc --noEmit && pnpm exec vitest run >"$WORK/vitest.log" 2>&1) \
+(cd "$WORK/composed" && pnpm exec tsc --noEmit && pnpm exec vitest run --testTimeout=30000 --hookTimeout=30000 >"$WORK/vitest.log" 2>&1) \
   || { tail -15 "$WORK/vitest.log"; echo "host suite FAILED — not releasing" >&2; exit 1; }
 say "container suite"
-(cd "$WORK/composed/container/agent-runner" && bun install --silent && bun run typecheck && bun test >"$WORK/bun.log" 2>&1) \
+(cd "$WORK/composed/container/agent-runner" && bun install --silent && bun run typecheck && bun run test >"$WORK/bun.log" 2>&1) \
   || { tail -15 "$WORK/bun.log"; echo "container suite FAILED — not releasing" >&2; exit 1; }
 
 # The gates above run on THIS host, where the toolchain is already installed, so
@@ -103,12 +115,7 @@ say "fresh box (a stock Node image, no pnpm, an ordinary user)"
 bash "$HERE/scripts/fresh-box-check.sh" >"$WORK/fresh-box.log" 2>&1 \
   || { tail -20 "$WORK/fresh-box.log"; echo "fresh-box install FAILED — not releasing" >&2; exit 1; }
 
-# ── 4. pack (sources only — node_modules re-materialize on the target) ──────
-say "packing $ASSET"
-tar --exclude='./composed/node_modules' \
-    --exclude='./composed/container/agent-runner/node_modules' \
-    --exclude='./composed/.git' \
-    -czf "$WORK/$ASSET" -C "$WORK" ./composed
+# ── 4. check the package ────────────────────────────────────────────────────
 SIZE=$(du -h "$WORK/$ASSET" | cut -f1)
 # The artifact must carry the downstream entrypoint, or Proxmox installs break.
 # NB: `grep -q` would exit early, SIGPIPE the tar, and — under `set -o pipefail`

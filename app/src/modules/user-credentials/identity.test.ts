@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
 
-import { userSlug, userCredsAgentIdentifier, isUserCredsAgentIdentifier } from './identity.js';
+import {
+  bringsOwnModelCredential,
+  isUserCredsAgentIdentifier,
+  userCredsAgentIdentifier,
+  userSlug,
+} from './identity.js';
 
 const VALID_ONECLI_ID = /^[a-z0-9-]+$/;
 
@@ -48,5 +53,16 @@ describe('userCredsAgentIdentifier', () => {
     expect(isUserCredsAgentIdentifier(userCredsAgentIdentifier('ag-1', 'u'))).toBe(true);
     expect(isUserCredsAgentIdentifier('ag-1778-xyz')).toBe(false);
     expect(isUserCredsAgentIdentifier(null)).toBe(false);
+  });
+});
+
+describe('bringsOwnModelCredential', () => {
+  it("is true only for a member's identity on a provider members can connect", () => {
+    const alice = userCredsAgentIdentifier('ag-1', 'webchat:alice');
+    expect(bringsOwnModelCredential(alice, 'claude')).toBe(true);
+    expect(bringsOwnModelCredential('ag-1', 'claude')).toBe(false);
+    // Nothing gives a member one of these, so the install's is theirs to use.
+    expect(bringsOwnModelCredential(alice, 'opencode')).toBe(false);
+    expect(bringsOwnModelCredential(alice, undefined)).toBe(false);
   });
 });

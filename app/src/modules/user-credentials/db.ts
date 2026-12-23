@@ -5,6 +5,7 @@
  * reused across their agent-group rows.
  */
 import { getDb } from '../../db/connection.js';
+import { WORKSPACE_DEFAULT_USER_ID } from './identity.js';
 
 export type UserCredsStatus = 'active' | 'revoked';
 export type UserCredsCredType = 'api_key' | 'oauth_token';
@@ -130,6 +131,19 @@ export async function upsertUserCredential(
  * member's own secret — which may be UNASSIGNED between connect and first-use
  * enrollment, so "unassigned" alone is not a safe discriminator.
  */
+/**
+ * Vault secrets that are one PERSON's own model credential. Never an agent's:
+ * OneCLI 1.43 and older hand every new agent the oldest Claude key in the
+ * vault, whoever it belongs to, so whatever builds an agent's list drops these.
+ */
+export async function listPersonalSecretIds(): Promise<Set<string>> {
+  const rows = await getDb().all<{ secret_id: string }>(
+    'SELECT DISTINCT secret_id FROM user_credentials WHERE secret_id IS NOT NULL AND user_id <> ?',
+    WORKSPACE_DEFAULT_USER_ID,
+  );
+  return new Set(rows.map((r) => r.secret_id));
+}
+
 export async function listAllTrackedSecretIds(): Promise<string[]> {
   return (
     (await getDb().all(`SELECT secret_id FROM user_credentials WHERE secret_id IS NOT NULL`)) as {

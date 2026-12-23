@@ -490,9 +490,14 @@ export async function connectProvider(
   // No key given: the one already in the vault for this provider stays.
   if (!apiKey && !secrets.some((s) => s.name === secretName(provider, 0))) throw new CloudModelError('Invalid key');
   const secretIds = await ensureProviderSecrets(admin, provider, apiKey, secrets);
+  // Only providers' keys: OneCLI may have given the new identity someone's Claude key.
+  const providerIds = new Set(
+    secrets.filter((s) => CLOUD_PROVIDERS.some((p) => isProviderSecret(p, s.name))).map((s) => s.id),
+  );
   const assigned = await admin.listAgentSecretIds(agentId);
-  const missing = secretIds.filter((id) => !assigned.includes(id));
-  if (missing.length) await admin.setSecrets(agentId, [...assigned, ...missing]);
+  const wanted = [...new Set([...assigned.filter((id) => providerIds.has(id)), ...secretIds])];
+  if (wanted.length !== assigned.length || wanted.some((id) => !assigned.includes(id)))
+    await admin.setSecrets(agentId, wanted);
 
   writeGatewayFiles(root, await deps.containerConfig(identity));
   await ensureRouterSecret(admin, root);

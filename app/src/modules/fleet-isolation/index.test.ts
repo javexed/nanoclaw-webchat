@@ -13,7 +13,10 @@ async function loadWith(env: string | undefined, admin: Record<string, unknown>)
   vi.resetModules();
   if (env === undefined) delete process.env.CREDENTIAL_ISOLATION;
   else process.env.CREDENTIAL_ISOLATION = env;
-  vi.doMock('../user-credentials/onecli-admin.js', () => ({ realOnecliAdmin: admin }));
+  vi.doMock('../user-credentials/onecli-admin.js', async () => ({
+    ...(await vi.importActual<object>('../user-credentials/onecli-admin.js')),
+    realOnecliAdmin: admin,
+  }));
   vi.doMock('../../db/agent-groups.js', () => ({ getAgentGroup: () => ({ id: AG, name: 'Fleet' }) }));
   await import('./index.js');
   const { runSessionPrepareHooks } = await import('../../seam/index.js');
@@ -80,6 +83,34 @@ describe('fleet isolation', () => {
     await run(AG, null);
     expect(calls).not.toContain('setSecretMode');
     expect(calls).not.toContain('ensureAgent');
+  });
+
+  it('gives a new agent its secrets once, where the gateway has no `all` mode', async () => {
+    // Isolation unset: there it is not a choice, and a new agent holds nothing.
+    const secrets = [
+      { id: 'ws', type: 'generic', name: 'ToolSecret * api.example.com', hostPattern: 'api.example.com' },
+      { id: 'other', type: 'generic', name: 'ToolSecret ag-other api.other.com', hostPattern: 'api.other.com' },
+    ];
+    const held: string[][] = [];
+    const ensureAgent = vi.fn(async () => 'a1');
+    const run = await loadWith(undefined, {
+      usesGrants: async () => true,
+      ensureAgent,
+      findAgentId: async () => 'a1',
+      listAgentSecretIds: async () => [],
+      listAllSecrets: async () => secrets,
+      setSecrets: async (_id: string, ids: string[]) => void held.push(ids),
+    });
+    const { initTestDb, runMigrations, closeDb } = await import('../../db/index.js');
+    await runMigrations(await initTestDb());
+    try {
+      await run(AG, null);
+      await run(AG, null);
+    } finally {
+      await closeDb();
+    }
+    expect(ensureAgent).toHaveBeenCalledTimes(1);
+    expect(held).toEqual([['ws']]);
   });
 
   it('never lets a vault failure break the spawn', async () => {

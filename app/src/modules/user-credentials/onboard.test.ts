@@ -47,6 +47,9 @@ function fakeAdmin() {
   let n = 0;
   const byUuid = (uuid: string) => [...agents.values()].find((a) => a.uuid === uuid);
   const admin: OnecliAdmin = {
+    async usesGrants() {
+      return false;
+    },
     async findAgentId(identifier) {
       return agents.get(identifier)?.uuid ?? null;
     },

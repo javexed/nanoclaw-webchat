@@ -276,6 +276,9 @@ disconnected.
      --host-pattern api.tailscale.com --path-pattern /api/v2/oauth/token \
      --header-name Authorization --value-format 'Basic {value}'
    rm /tmp/ts-oauth
+   # OneCLI 1.44 and newer:
+   onecli agents grants attach-secret --id <agent id> --secret-id <secret id>
+   # OneCLI 1.43 and older:
    onecli agents set-secret-mode --id <agent id> --mode selective
    onecli agents set-secrets --id <agent id> --secret-ids <secret id>
    ```
@@ -398,6 +401,9 @@ catch-all stay (they publish nothing).
      --host-pattern api.cloudflare.com --path-pattern '/client/v4/*' \
      --header-name Authorization --value-format 'Bearer {value}'
    rm /tmp/cf-token
+   # OneCLI 1.44 and newer:
+   onecli agents grants attach-secret --id <agent id> --secret-id <secret id>
+   # OneCLI 1.43 and older:
    onecli agents set-secret-mode --id <agent id> --mode selective
    onecli agents set-secrets --id <agent id> --secret-ids <secret id>
    ```

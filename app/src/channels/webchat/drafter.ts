@@ -12,6 +12,9 @@ import { ProxyAgent } from 'undici';
 
 import { onecliSettings } from '../../onecli-settings.js';
 import { log } from '../../log.js';
+import { getUserCredential, listAllTrackedSecretIds } from '../../modules/user-credentials/db.js';
+import { WORKSPACE_DEFAULT_USER_ID } from '../../modules/user-credentials/identity.js';
+import { realOnecliAdmin, type OnecliAdmin } from '../../modules/user-credentials/onecli-admin.js';
 import { getDefaultModelId, getWebchatModel, type WebchatModel } from './db.js';
 import { safeFetch } from './models.js';
 
@@ -112,11 +115,9 @@ export interface DraftedAgent {
  * Idempotently register the drafter identifier with OneCLI on first use
  * (callers share the in-flight promise).
  *
- * It must stay in `all` secret mode: nothing assigns it a secret, so in
- * `selective` it would 401. Fresh identifiers default to `all`; if it is ever
- * flipped, `onecli agents set-secret-mode --id webchat-drafter --mode all`
- * restores it. An orphan scan ("identifier not in agent_groups") will flag it:
- * it is live — do not delete it or include it in an `all` → `selective` rollout.
+ * It is assigned the one credential it needs (assignDrafterCredential). An
+ * orphan scan ("identifier not in agent_groups") will flag it: it is live — do
+ * not delete it.
  */
 function ensureDrafterIdentity(): Promise<void> {
   if (bootstrapPromise) return bootstrapPromise;
@@ -139,6 +140,25 @@ function ensureDrafterIdentity(): Promise<void> {
 }
 
 /**
+ * Give the drafter the workspace's Claude credential and nothing else: the
+ * workspace default, or the one setup stored when none was connected here.
+ * Never a member's own, which is what it could be handed while in `all` mode
+ * (every OneCLI agent starts there before 1.44) or by an upgrade out of it.
+ */
+export async function assignDrafterCredential(admin: OnecliAdmin = realOnecliAdmin): Promise<void> {
+  const agentId = await admin.findAgentId(DRAFTER_AGENT_ID);
+  if (!agentId) return;
+  const claude = (await admin.listAllSecrets()).filter((s) => s.type === 'anthropic');
+  const ws = await getUserCredential(WORKSPACE_DEFAULT_USER_ID, 'claude');
+  const tracked = new Set(await listAllTrackedSecretIds());
+  const secret =
+    claude.find((s) => ws?.status === 'active' && s.id === ws.secret_id) ?? claude.find((s) => !tracked.has(s.id));
+  if (!secret) return; // nothing to run on; the call that follows says so
+  await admin.setSecrets(agentId, [secret.id]);
+  await admin.setSecretMode(agentId, 'selective');
+}
+
+/**
  * Build an undici dispatcher + auth headers for an Anthropic call routed
  * through the OneCLI proxy.
  *
@@ -156,6 +176,11 @@ async function buildDrafterTransport(): Promise<{
   if (cachedTransport && cachedTransport.expiresAt > Date.now()) {
     return { dispatcher: cachedTransport.dispatcher, authHeaders: cachedTransport.authHeaders };
   }
+  // Here rather than once at registration: a re-connected workspace default is a new secret.
+  // A failure is only logged: the call that follows reports what it costs.
+  await assignDrafterCredential().catch((err: unknown) =>
+    log.warn('Webchat drafter: could not assign its credential', { err: String(err) }),
+  );
   const cfg = await (await onecliClient()).getContainerConfig({ agent: DRAFTER_AGENT_ID });
   const rawProxy = cfg.env.HTTPS_PROXY ?? cfg.env.HTTP_PROXY;
   if (!rawProxy) throw new DraftError('OneCLI gateway returned no proxy URL', 503);
@@ -253,7 +278,7 @@ export async function anthropicMessagesViaOneCLI(call: AnthropicMessagesCall): P
     // Stale auth — drop cache so the next attempt rebuilds the transport.
     invalidateTransportCache();
     throw new DraftError(
-      'OneCLI rejected the call (401). The webchat-drafter agent must be in `all` secret mode — nothing assigns it a secret, so `selective` leaves it with none. Check with `onecli agents list --max 500` (the list silently caps at 20) and fix with: onecli agents set-secret-mode --id <internal-id> --mode all',
+      'OneCLI rejected the call (401). Check that a workspace Claude credential is connected in Admin.',
       503,
     );
   }

@@ -1379,8 +1379,9 @@ export async function renderSelfTest() {
 export function renderCredentialIsolation(feats: any) {
   const box = $('#settings-credential-isolation');
   if (!box) return;
-  box.hidden = !feats.canEdit;
-  if (!feats.canEdit) return;
+  // Newer OneCLI versions isolate every agent themselves: nothing to choose.
+  box.hidden = !feats.canEdit || feats.credentialIsolationFixed === true;
+  if (box.hidden) return;
   const toggle = $<HTMLInputElement>('#credential-isolation-toggle');
   toggle!.checked = feats.credentialIsolationEffective === true;
   const envNote = $<HTMLInputElement>('#credential-isolation-env');

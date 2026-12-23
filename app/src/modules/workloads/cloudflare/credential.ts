@@ -23,7 +23,7 @@ export const SECRET_SPEC = {
   valueFormat: 'Bearer {value}',
 } as const;
 
-/** Host-side identities that run in `all` mode on purpose (drafter.ts). */
+/** Leaves `all` mode by itself, the next time it is used (drafter.ts). */
 const HOST_ALL_MODE = new Set(['webchat-drafter']);
 
 /** Ours by name; else the one secret with exactly our host and path (an agent's own Cloudflare tool secret has another name). */
