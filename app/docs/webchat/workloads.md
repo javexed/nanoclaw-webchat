@@ -535,7 +535,8 @@ What it does:
 - HTML pages and style sheets are rewritten on the way, so one over 1 MB is
   refused.
 - An app can check who is calling: the key for `X-NanoClaw-Identity` is at
-  `/apps/<name>/.nanoclaw/jwks.json`.
+  `/apps/<name>/.nanoclaw/jwks.json`. Agents are told to check it in any app
+  where it matters who is calling, and to use `X-NanoClaw-User` only for display.
 - Behind a trusted proxy, a Basic password is not passed to the app: it may be
   the proxy's own.
 
