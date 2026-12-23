@@ -86,17 +86,26 @@ export interface InternalDeps extends OpenDeps {
   opened?(route: AppRoute): Promise<unknown>;
   /** A request for the route's stack: counts as use, wakes it if asleep (sleep.ts). */
   waking?(route: AppRoute): Promise<'running' | 'starting' | 'failed'>;
+  /** What the starting page says now (wake-note.ts); default "Starting…". Must not throw. */
+  wakeNote?(route: AppRoute): Promise<string>;
+  /** Why the app could not start, if known (wake-note.ts). */
+  failureNote?(route: AppRoute): string | null;
 }
 
-/** Shown while a sleeping stack starts (sleep.ts); reloads every 3 s. */
-const WAKING_PAGE =
+const escHtml = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const pageText = (html: string): string =>
+  `<p style="font:16px system-ui,sans-serif;margin:3em auto;max-width:24em;text-align:center">${html}</p>`;
+/** Shown while a sleeping stack starts (sleep.ts), with how far it is (wake-note.ts); reloads every 3 s. */
+export const wakingPage = (note: string): string =>
   '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="3"><title>Starting</title>' +
-  '<p style="font:16px system-ui,sans-serif;margin:3em auto;max-width:20em;text-align:center">Starting…</p>';
-/** Shown when a sleeping stack did not start; no reload (the next try is a few minutes later). */
-const WAKE_FAILED_PAGE =
+  pageText(escHtml(note));
+/** Shown when a sleeping stack did not start, and why; no auto-reload (the next try is a few minutes later). */
+export const wakeFailedPage = (reason: string | null): string =>
   '<!doctype html><meta charset="utf-8"><title>Could not start</title>' +
-  '<p style="font:16px system-ui,sans-serif;margin:3em auto;max-width:24em;text-align:center">' +
-  'This app could not start. The agent that runs it has been told; try again in a few minutes.</p>';
+  pageText(
+    `${escHtml(reason ?? 'This app could not start. Its agent has been told.')} Try again in a few minutes. <a href="">Reload</a>`,
+  );
 
 const hostOf = (v: string): string => v.trim().toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
 
@@ -119,7 +128,15 @@ async function check(req: IncomingMessage, res: ServerResponse, route: AppRoute,
   if (use !== 'running') {
     const page = /text\/html/.test(header(req, 'accept'));
     const starting = use === 'starting';
-    const body = starting ? (page ? WAKING_PAGE : 'Starting\n') : page ? WAKE_FAILED_PAGE : 'Could not start\n';
+    const note = page && starting ? await (deps.wakeNote?.(route).catch(() => 'Starting…') ?? 'Starting…') : '';
+    const reason = page && !starting ? (deps.failureNote?.(route) ?? null) : null;
+    const body = starting
+      ? page
+        ? wakingPage(note)
+        : 'Starting\n'
+      : page
+        ? wakeFailedPage(reason)
+        : 'Could not start\n';
     return send(res, 503, body, {
       ...(page ? { 'Content-Type': 'text/html; charset=utf-8' } : {}),
       'Retry-After': starting ? '3' : '300',

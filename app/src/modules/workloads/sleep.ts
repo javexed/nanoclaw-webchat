@@ -74,6 +74,36 @@ export const wakeFailed = (id: string, now = Date.now()): boolean =>
 
 /** Is this stack starting up after a sleep right now? */
 export const isWaking = (id: string): boolean => waking.has(id);
+/** When each stack last woke: its app may take a while to listen after that. */
+const wokeAt = new Map<string, number>();
+export const JUST_WOKE_MS = 2 * 60_000;
+export const justWoke = (id: string, now = Date.now()): boolean => now - (wokeAt.get(id) ?? -Infinity) < JUST_WOKE_MS;
+
+/**
+ * Where a wake is, for the page people see meanwhile: waiting for its share of
+ * memory, starting its services, or started and waiting for the app to answer
+ * (JUST_WOKE_MS). `since`: when the wake began.
+ */
+export type WakeStage = 'room' | 'services' | 'app';
+const wakeStages = new Map<string, { stage: WakeStage; since: number }>();
+const wakeBegan = new Map<string, number>();
+export function wakeProgress(id: string, now = Date.now()): { stage: WakeStage; since: number } | null {
+  const s = wakeStages.get(id);
+  if (s) return { ...s };
+  return justWoke(id, now) ? { stage: 'app', since: wakeBegan.get(id) ?? wokeAt.get(id)! } : null;
+}
+
+/** Why the last wake failed, in words a visitor may see: no room, too slow, or anything else. */
+export type WakeFailure = 'room' | 'slow' | 'error';
+const wakeFailures = new Map<string, WakeFailure>();
+export function wakeFailureKind(message: string): WakeFailure {
+  if (/not enough (workload memory|of this agent's workload quota)/.test(message)) return 'room';
+  if (/timed out|ETIMEDOUT|SIGTERM/i.test(message)) return 'slow';
+  return 'error';
+}
+/** Why this stack's last wake failed, while that still holds (wakeFailed); null otherwise. */
+export const wakeFailure = (id: string, now = Date.now()): WakeFailure | null =>
+  wakeFailed(id, now) ? (wakeFailures.get(id) ?? 'error') : null;
 
 /** Deploys in progress (control.ts registers its own), which a sleep must never stop. */
 let deployBusy: (id: string) => boolean = () => false;
@@ -88,20 +118,27 @@ export function registerDeployBusy(fn: (id: string) => boolean): void {
 export function wakeWorkload(id: string): Promise<void> {
   const busy = waking.get(id);
   if (busy) return busy;
+  const began = Date.now();
   const run = (async () => {
     const w = await getWorkload(id);
     if (!w || w.state !== 'stopped' || w.asleepAt === null) return;
+    wakeStages.set(id, { stage: 'room', since: began });
     try {
       // Asleep, it still holds its share; checked again in case the ceiling shrank (room.ts).
       await withRoomToRun(w, async () => {
+        wakeStages.set(id, { stage: 'services', since: began });
         await compose(w, ['start'], 300_000);
         wakeFailedAt.delete(id);
+        wakeFailures.delete(id);
+        wokeAt.set(id, Date.now());
+        wakeBegan.set(id, began);
         await updateWorkload(w.id, { state: 'running', asleepAt: null, lastError: null });
       });
       audit({ type: 'workload.wake', actor: `agent:${w.agentGroupId}`, effect: 'allow', detail: { workload: w.id } });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       wakeFailedAt.set(id, Date.now());
+      wakeFailures.set(id, wakeFailureKind(msg));
       log.warn('Workload did not wake', { workload: w.id, name: w.name, err: msg });
       // Left asleep: a later visit tries again. The agent is told once per reason, not on every try.
       const lastError = `did not wake: ${msg.slice(-500)}`;
@@ -112,7 +149,10 @@ export function wakeWorkload(id: string): Promise<void> {
         `[System] Your workload "${w.name}" was asleep and did not start again when it was used: ${msg.slice(-300)}. Look at \`ncl workloads logs --name ${w.name}\`, then \`ncl workloads start --name ${w.name}\`. Until then people opening it are told it could not start.`,
       ).catch(() => undefined);
     }
-  })().finally(() => waking.delete(id));
+  })().finally(() => {
+    waking.delete(id);
+    wakeStages.delete(id);
+  });
   waking.set(id, run);
   return run;
 }
@@ -163,5 +203,9 @@ export function __resetSleepForTest(): void {
   lastTraffic.clear();
   waking.clear();
   wakeFailedAt.clear();
+  wokeAt.clear();
+  wakeStages.clear();
+  wakeBegan.clear();
+  wakeFailures.clear();
   deployBusy = () => false;
 }
