@@ -150,6 +150,8 @@ describe('deleting a workload', () => {
     };
     const here = new Set([
       builtImageName(w, 'api'),
+      // From before built names were made unambiguous: still removed.
+      'nc-x-11111111-notes-api:built',
       pulledImageName(w, 'db'),
       'postgres:16',
       'nc-x-11111111-notes-web-x:built',
@@ -167,11 +169,12 @@ describe('deleting a workload', () => {
       here.delete(ref);
       return '';
     });
-    expect(removed).toEqual([builtImageName(w, 'api')]);
-    expect(builtImageName(w, 'api')).toBe('nc-x-11111111-notes-api:built');
+    expect(removed).toEqual([builtImageName(w, 'api'), 'nc-x-11111111-notes-api:built']);
+    expect(builtImageName(w, 'api')).toMatch(/^nc-x-11111111-notes-api-[a-f0-9]{10}:built$/);
     // Never a base image, never another stack's, never a pattern.
     expect(calls.filter((c) => c[1] === 'rm').map((c) => c[2])).toEqual([
       builtImageName(w, 'api'),
+      'nc-x-11111111-notes-api:built',
       pulledImageName(w, 'db'),
     ]);
     expect(here.has('postgres:16')).toBe(true);

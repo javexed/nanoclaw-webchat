@@ -41,26 +41,36 @@ done
 
 [ -n "$PRINT" ] || [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
 [[ "$NAME" =~ ^nanoclaw-wl-[A-Za-z0-9_-]+\.slice$ ]] || { echo "--name must be nanoclaw-wl-<install>.slice" >&2; exit 2; }
+# Numbers are read as decimal (10#): a leading zero (08%) is not octal.
 # MemoryHigh: a tenth below MemoryMax, in the same form (a share, or whole MiB).
-if [[ "$MEMORY" =~ ^([0-9]{1,2})%$ ]] && [ "${BASH_REMATCH[1]}" -ge 5 ]; then
-  HIGH="$(( BASH_REMATCH[1] * 9 / 10 ))%"
-elif [[ "$MEMORY" =~ ^([0-9]+)([KMGT]?)$ ]]; then
-  case "${BASH_REMATCH[2]}" in
-    '') MIB=$(( BASH_REMATCH[1] / 1048576 )) ;;
-    K) MIB=$(( BASH_REMATCH[1] / 1024 )) ;;
-    M) MIB=${BASH_REMATCH[1]} ;;
-    G) MIB=$(( BASH_REMATCH[1] * 1024 )) ;;
-    T) MIB=$(( BASH_REMATCH[1] * 1024 * 1024 )) ;;
+if [[ "$MEMORY" =~ ^([0-9]{1,2})%$ ]] && (( 10#${BASH_REMATCH[1]} >= 5 )); then
+  PCT=$(( 10#${BASH_REMATCH[1]} ))
+  MEMORY="${PCT}%"
+  HIGH="$(( PCT * 9 / 10 ))%"
+elif [[ "$MEMORY" =~ ^([0-9]{1,15})([KMGT]?)$ ]]; then
+  NUM=$(( 10#${BASH_REMATCH[1]} ))
+  UNIT="${BASH_REMATCH[2]}"
+  case "$UNIT" in
+    '') MIB=$(( NUM / 1048576 )) ;;
+    K) MIB=$(( NUM / 1024 )) ;;
+    M) MIB=$NUM ;;
+    G) MIB=$(( NUM * 1024 )) ;;
+    T) MIB=$(( NUM * 1024 * 1024 )) ;;
   esac
-  [ "$MIB" -ge 256 ] || { echo "--memory must be at least 256M" >&2; exit 2; }
+  (( MIB >= 256 )) || { echo "--memory must be at least 256M" >&2; exit 2; }
+  MEMORY="${NUM}${UNIT}"
   HIGH="$(( MIB * 9 / 10 ))M"
 else
   echo "--memory must be a size like 8G or a share from 5% to 99% like 40%" >&2; exit 2
 fi
-[[ "$TASKS" =~ ^[0-9]+$ ]] || { echo "--tasks must be a number" >&2; exit 2; }
+[[ "$TASKS" =~ ^[0-9]{1,9}$ ]] || { echo "--tasks must be a number" >&2; exit 2; }
+TASKS=$(( 10#$TASKS ))
 if [ -n "$CPUS" ]; then
-  [[ "$CPUS" =~ ^[0-9]+$ ]] || { echo "--cpus must be a whole number" >&2; exit 2; }
+  [[ "$CPUS" =~ ^[0-9]{1,6}$ ]] || { echo "--cpus must be a whole number" >&2; exit 2; }
+  CPUS=$(( 10#$CPUS ))
 fi
+# Every value the unit gets, checked once more: nothing half-computed is ever written.
+[[ "$MEMORY" =~ ^[0-9]+[%KMGT]?$ && "$HIGH" =~ ^[0-9]+[%M]$ ]] || { echo "could not work out the limits" >&2; exit 1; }
 
 unit() {
   echo '[Unit]'
@@ -75,11 +85,18 @@ unit() {
   echo "TasksMax=$TASKS"
   if [ -n "$CPUS" ]; then echo "CPUQuota=$((CPUS * 100))%"; fi
 }
-if [ -n "$PRINT" ]; then unit; exit 0; fi
+# The whole unit first: a failure stops here, before anything is written.
+TEXT="$(unit)"
+if [ -n "$PRINT" ]; then printf '%s\n' "$TEXT"; exit 0; fi
 
 FILE="/etc/systemd/system/$NAME"
-unit >"$FILE"
-chmod 0644 "$FILE"
+# A temp file renamed into place: the unit is never there half-written.
+TMP="$(mktemp "/etc/systemd/system/.$NAME.XXXXXX")"
+trap 'rm -f "$TMP"' EXIT
+printf '%s\n' "$TEXT" >"$TMP"
+chmod 0644 "$TMP"
+mv -f "$TMP" "$FILE"
+trap - EXIT
 systemctl daemon-reload
 systemctl start "$NAME"
 systemctl show "$NAME" -p LoadState -p MemoryMax -p MemoryHigh -p TasksMax -p CPUQuotaPerSecUSec

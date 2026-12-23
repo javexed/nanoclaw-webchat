@@ -3,13 +3,14 @@
  * helpers are how the host reads and writes such a tree without following one
  * to a host file.
  */
+import { execFileSync, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { mkdirNoFollow, readNoFollow, removeNoFollow, writeNoFollow } from './no-follow-fs.js';
+import { isPlainFile, mkdirNoFollow, readNoFollow, removeNoFollow, writeNoFollow } from './no-follow-fs.js';
 
 let tmp: string;
 let root: string;
@@ -76,6 +77,63 @@ describe('readNoFollow', () => {
     fs.writeFileSync(path.join(root, 'a.md'), 'hi');
     expect(readNoFollow(root, 'a.md')).toBe('hi');
     expect(readNoFollow(root, 'b.md')).toBeNull();
+  });
+});
+
+/**
+ * Another process swaps `dir` between a plain directory and a link to the
+ * host folder, as fast as it can, until `stop()`. Rename-based, as an agent
+ * would do it from its container.
+ */
+export function swapDirForLink(dir: string, to: string): { stop: () => Promise<void> } {
+  const script = `
+    const fs = require('fs'); const [dir, to] = process.argv.slice(1);
+    const end = Date.now() + 20000;
+    while (Date.now() < end) {
+      try { fs.renameSync(dir, dir + '.real'); fs.symlinkSync(to, dir); } catch {}
+      try { fs.unlinkSync(dir); fs.renameSync(dir + '.real', dir); } catch {}
+    }`;
+  const child = spawn(process.execPath, ['-e', script, dir, to], { stdio: 'ignore' });
+  return {
+    stop: () =>
+      new Promise((resolve) => {
+        child.once('exit', () => resolve());
+        child.kill('SIGKILL');
+      }),
+  };
+}
+
+describe('reads race-free against a parent swapped for a link', () => {
+  it('never reads the host file while a parent flips between a folder and a link', async () => {
+    fs.mkdirSync(path.join(root, 'sub'));
+    fs.writeFileSync(path.join(root, 'sub', '.env'), 'mine\n');
+    const swap = swapDirForLink(path.join(root, 'sub'), host);
+    const seen = new Set<string>();
+    try {
+      const end = Date.now() + 1500;
+      while (Date.now() < end) {
+        let got: string;
+        try {
+          got = readNoFollow(root, 'sub/.env') ?? 'missing';
+        } catch {
+          got = 'refused';
+        }
+        seen.add(got);
+        expect(got).not.toContain('secret');
+        isPlainFile(root, 'sub/.env');
+      }
+    } finally {
+      await swap.stop();
+    }
+    expect(seen.has('refused')).toBe(true);
+  });
+
+  it('refuses a linked parent, and reads nothing from a FIFO without hanging', () => {
+    fs.symlinkSync(host, path.join(root, 'sub'));
+    expect(() => readNoFollow(root, 'sub/.env')).toThrow(/link/);
+    expect(isPlainFile(root, 'sub/.env')).toBe(false);
+    execFileSync('mkfifo', [path.join(root, 'pipe')]);
+    expect(() => readNoFollow(root, 'pipe')).toThrow(/regular file/);
   });
 });
 

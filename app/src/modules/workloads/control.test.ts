@@ -24,6 +24,7 @@ const calls = vi.hoisted(() => ({
   failUp: false,
   here: new Set<string>(),
   buildOpts: [] as Array<{ pull: boolean }>,
+  specs: [] as unknown[],
 }));
 
 vi.mock('../../config.js', async (orig) => ({
@@ -64,8 +65,9 @@ vi.mock('./docker.js', async (orig) => {
 vi.mock('./builder.js', async (orig) => ({
   ...(await orig<typeof import('./builder.js')>()),
   ensureBuilder: async () => ({ name: 'b', proxy: 'http://build:build@192.0.2.1:1', agentGroupId: 'ag' }),
-  buildImage: async (_b: unknown, _spec: unknown, name: string, _work: string, opts: { pull?: boolean } = {}) => {
+  buildImage: async (_b: unknown, spec: unknown, name: string, _work: string, opts: { pull?: boolean } = {}) => {
     calls.built.push(name);
+    calls.specs.push(spec);
     calls.buildOpts.push({ pull: !!opts.pull });
     await calls.onBuild?.();
   },
@@ -106,6 +108,7 @@ beforeEach(async () => {
   calls.failUp = false;
   calls.here.clear();
   calls.buildOpts = [];
+  calls.specs = [];
   fs.rmSync(DIR, { recursive: true, force: true });
   fs.mkdirSync(path.join(DIR, 'api'), { recursive: true });
   fs.writeFileSync(path.join(DIR, 'api', 'Dockerfile'), 'FROM node:22-slim\nCOPY . .\n');
@@ -242,7 +245,7 @@ describe('confined builds', () => {
     const w = await control.upWorkload('ag-1', 'notes', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
     expect(w.state).toBe('running');
     expect(calls.built).toEqual([builtImageName(w, 'api')]);
-    expect(stackFile(w.id).services.api.image).toMatch(/-notes-api:built$/);
+    expect(stackFile(w.id).services.api.image).toMatch(/-notes-api-[a-f0-9]{10}:built$/);
     expect(calls.compose.find((a) => a[0] === 'pull')).toBeUndefined();
   });
 
@@ -256,6 +259,44 @@ describe('confined builds', () => {
     expect(w.state).toBe('failed');
     expect(w.lastError).toMatch(/Dockerfile changed since the approval/);
     expect(calls.built).toEqual([]);
+  });
+
+  it.each([
+    ['the Dockerfile itself', 'Dockerfile'],
+    ['a folder on its path', 'sub'],
+  ])('refuse a copy where %s is a link, even to the approved text', async (_what, linked) => {
+    vi.stubEnv('NANOCLAW_WORKLOAD_CONFINED_BUILDS', '1');
+    fs.mkdirSync(path.join(DIR, 'api', 'sub'));
+    fs.writeFileSync(path.join(DIR, 'api', 'sub', 'Dockerfile'), 'FROM node:22-slim\nCOPY . .\n');
+    write('services:\n  api:\n    build: { context: ./api, dockerfile: sub/Dockerfile }\n');
+    const c = await control.checkWorkload('ag-1', 'notes', 'compose.yml');
+    // cp -a keeps links: one in the copy names a folder the agent can still change.
+    const elsewhere = path.join(GROUPS, 'elsewhere');
+    fs.rmSync(elsewhere, { recursive: true, force: true });
+    fs.mkdirSync(elsewhere);
+    fs.writeFileSync(path.join(elsewhere, 'Dockerfile'), 'FROM node:22-slim\nCOPY . .\n');
+    calls.tamper = (dest) => {
+      const at = path.join(dest, 'sub', linked === 'sub' ? '' : linked);
+      fs.rmSync(at, { recursive: true, force: true });
+      fs.symlinkSync(linked === 'sub' ? elsewhere : path.join(elsewhere, 'Dockerfile'), at);
+    };
+    const w = await control.upWorkload('ag-1', 'notes', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
+    expect(w.state).toBe('failed');
+    expect(w.lastError).toMatch(/not a link or through one/);
+    expect(calls.built).toEqual([]);
+  });
+
+  it('build from the text checked, handed to the builder (never a path into the context)', async () => {
+    vi.stubEnv('NANOCLAW_WORKLOAD_CONFINED_BUILDS', '1');
+    write(BUILD);
+    fs.writeFileSync(path.join(DIR, 'api', 'Dockerfile.dockerignore'), 'node_modules\n');
+    const c = await control.checkWorkload('ag-1', 'notes', 'compose.yml');
+    await control.upWorkload('ag-1', 'notes', 'compose.yml', 'agent:ag-1', control.approvalPin(c));
+    expect(calls.specs.at(-1)).toMatchObject({
+      dockerfile: 'Dockerfile',
+      dockerfileText: 'FROM node:22-slim\nCOPY . .\n',
+      dockerignoreText: 'node_modules\n',
+    });
   });
 
   it('count toward an hourly limit that a restart does not reset', async () => {
@@ -319,6 +360,18 @@ describe('a redeploy of a running stack', () => {
     const after = await control.redeployApproved('ag-1', 'notes');
     expect(after.state).toBe('failed');
     expect(after.lastError).toMatch(/container would not start/);
+    // Some may have started: a failed stack holds no room, so they are stopped.
+    expect(calls.compose.at(-1)).toEqual(['stop']);
+  });
+
+  it('a build that fails before anything was swapped stops nothing', async () => {
+    await running();
+    calls.compose = [];
+    calls.onBuild = async () => {
+      throw new Error('build failed');
+    };
+    await control.redeployApproved('ag-1', 'notes');
+    expect(calls.compose.some((a) => a[0] === 'stop')).toBe(false);
   });
 });
 

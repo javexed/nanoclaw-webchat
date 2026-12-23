@@ -834,6 +834,13 @@ address or to port 11434 is refused with a 503.
   line. Those values are pinned into the approved arguments: if anything
   changed before the owner answered, the deploy is refused. Images then run
   by that digest, even if the tag moves.
+- **Images and builds.** Only public images: NanoClaw's Docker calls carry
+  no logins, and an image already on the host is used without asking its
+  registry only if NanoClaw fetched it itself (recorded in
+  `data/workload-anonymous-images.json`), so one an operator pulled with a
+  login is not usable. A build's Dockerfile is read once, with no link at any
+  step of its path, hashed against the approval and handed to the builder from
+  NanoClaw's own folder; nothing is written into the build context.
 - **Secrets.** An owner sets a stack's own keys on the host
   (`ncl workloads secret-set --group <id> --name <stack> --secret API_KEY --value …
   [--services '["api"]']`; `secret-delete` removes one). They live in

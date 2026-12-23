@@ -159,8 +159,17 @@ export async function foreignIndexes(node = LOCAL_NODE): Promise<Set<number>> {
   }
 }
 
-/** The tag a built service's image is loaded under: nothing else is ever loaded from a build. */
+/**
+ * The tag a built service's image is loaded under: nothing else is ever
+ * loaded from a build. A hash of the stack's and service's names ends it:
+ * `a` + `b-c` and `a-b` + `c` would otherwise be one name, and one stack's
+ * build would replace what another runs.
+ */
 export const builtImageName = (w: Pick<Workload, 'agentGroupId' | 'name'>, service: string): string =>
+  `${projectName(w)}-${service}-${sha256(`${w.name}\0${service}`).slice(0, 10)}:built`;
+
+/** The name built images had before (ambiguous): still looked for, to measure and remove them. */
+export const legacyBuiltImageName = (w: Pick<Workload, 'agentGroupId' | 'name'>, service: string): string =>
   `${projectName(w)}-${service}:built`;
 
 /** `docker network create …` for a workload network (worker-main.ts refuseNetworkCreate allows exactly this). */
@@ -389,7 +398,8 @@ export function plainSegments(rel: string, what: string): string[] {
  * (to the install, to /) after the check, or while Docker reads it. The copy
  * runs in a throwaway container that sees ONLY the agent's folder, read-only:
  * a link swapped in at any moment resolves inside that container, never on
- * this host. Links are copied as links; the build context does not follow them out.
+ * this host. Links are copied as links, as BuildKit sends them; nothing on this
+ * host reads through one (the Dockerfile is read with no link at any step).
  */
 export async function copyBuildContext(groupDir: string, rel: string, dest: string): Promise<string> {
   const clean = plainSegments(rel, 'build context');
@@ -405,6 +415,10 @@ export async function copyBuildContext(groupDir: string, rel: string, dest: stri
   });
   const top = fs.lstatSync(dest);
   if (top.isSymbolicLink() || !top.isDirectory()) throw new Error(`build context ${rel} changed while it was copied`);
+  // buildx reads the context's .dockerignore by path on this host: it must not be a link (to a host file).
+  // Other links stay links: BuildKit sends them as they are, and nothing here reads through them.
+  if (fs.lstatSync(path.join(dest, '.dockerignore'), { throwIfNoEntry: false })?.isSymbolicLink())
+    throw new Error(`build context ${rel}: .dockerignore must be a plain file, not a link`);
   return dest;
 }
 
@@ -604,6 +618,49 @@ export async function localDigest(ref: string): Promise<string | null> {
   return null;
 }
 
+/**
+ * Images NanoClaw fetched with no credentials (its own DOCKER_CONFIG has none),
+ * or whose digest a registry gave it anonymously: `repo@digest`. Only these are
+ * trusted from the copy here without asking the registry. An image an operator
+ * pulled with their own login sits here too, under the same tag, and must not
+ * let an agent use it: only public images may run.
+ */
+const anonFile = (): string => path.join(DATA_DIR, 'workload-anonymous-images.json');
+let anon: Set<string> | null = null;
+const repoOf = (ref: string): string => normalizeRef(ref.split('@')[0]!).replace(/:[^/:]+$/, '');
+const anonKey = (ref: string, digest: string): string => `${repoOf(ref)}@${digest}`;
+function anonSet(): Set<string> {
+  if (!anon) {
+    try {
+      const list = JSON.parse(fs.readFileSync(anonFile(), 'utf8')) as unknown;
+      anon = new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []);
+    } catch {
+      anon = new Set();
+    }
+  }
+  return anon;
+}
+/** Record `ref` at `digest` as fetched (or resolved) anonymously. */
+export function noteAnonymous(ref: string, digest: string): void {
+  const s = anonSet();
+  const k = anonKey(ref, digest);
+  if (s.has(k)) return;
+  s.add(k);
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = `${anonFile()}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify([...s]), { mode: 0o600 });
+    fs.renameSync(tmp, anonFile());
+  } catch (err) {
+    log.warn('Could not record an anonymously fetched image', { err: String(err).slice(0, 200) });
+  }
+}
+/** Did NanoClaw fetch `ref` at `digest` with no credentials? */
+export const fetchedAnonymously = (ref: string, digest: string): boolean => anonSet().has(anonKey(ref, digest));
+export function __resetAnonymousForTest(): void {
+  anon = null;
+}
+
 /** Is this image (by tag or digest) here? */
 export const imageHere = (ref: string): Promise<boolean> =>
   dockerOn(LOCAL_NODE, ['image', 'inspect', '--format', '{{.Id}}', ref]).then(
@@ -612,14 +669,14 @@ export const imageHere = (ref: string): Promise<boolean> =>
   );
 
 /**
- * A tag's digest: the copy here first (no registry request), else the
- * registry. `pull`: always the registry (an owner or agent asked for fresh
- * images).
+ * A tag's digest: the copy here first (no registry request) when NanoClaw
+ * fetched it anonymously, else the registry, asked anonymously. `pull`:
+ * always the registry (an owner or agent asked for fresh images).
  */
 export async function resolveLocalFirst(ref: string, pull = false): Promise<string> {
   if (!pull) {
     const here = await localDigest(ref);
-    if (here) return here;
+    if (here && fetchedAnonymously(ref, here)) return here;
   }
   return resolveDigest(ref);
 }
@@ -635,6 +692,8 @@ export async function resolveDigest(ref: string): Promise<string> {
     );
     const digest = JSON.parse(stdout.trim()) as unknown;
     if (typeof digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(digest)) throw new Error('no digest in the answer');
+    // Asked with no credentials: anyone may fetch it.
+    noteAnonymous(ref, digest);
     return digest;
   } catch (err) {
     const e = err as { stderr?: string; message?: string };
@@ -716,7 +775,7 @@ export async function removeOwnImages(
   docker: DockerRun = dockerHere,
 ): Promise<string[]> {
   const names = Object.entries(w.stack.compose.services).flatMap(([n, svc]) => [
-    ...(svc.build !== undefined ? [builtImageName(w, n)] : []),
+    ...(svc.build !== undefined ? [builtImageName(w, n), legacyBuiltImageName(w, n)] : []),
     pulledImageName(w, n),
   ]);
   const removed: string[] = [];
@@ -734,14 +793,24 @@ export async function removeOwnImages(
   return removed;
 }
 
-/** Pull an image here, unless it is here already (`force`: pull anyway). */
+/**
+ * Pull an image here (with no credentials), unless NanoClaw already fetched
+ * it anonymously and it is still here (`force`: pull anyway). One that is
+ * here only because someone pulled it with a login is pulled again: a
+ * private image fails, as it would on a host without it.
+ */
 export async function pullHere(ref: string, force = false): Promise<void> {
-  if (!force && (await imageHere(ref))) return;
+  if (!force && (await imageHere(ref))) {
+    const here = await localDigest(ref);
+    if (here && fetchedAnonymously(ref, here)) return;
+  }
   await dockerOn(LOCAL_NODE, ['pull', '--quiet', ref], { timeoutMs: 1_200_000 }).catch((err: unknown) => {
     const e = err as { stderr?: string; message?: string };
     const limit = pullLimitMessage(String(e.stderr || e.message || err));
     throw limit ? new Error(`cannot pull ${ref}: ${limit}`, { cause: err }) : err;
   });
+  const got = await localDigest(ref);
+  if (got) noteAnonymous(ref, got);
 }
 
 /** Tag an image here under another name (the name a worker gets it as). */

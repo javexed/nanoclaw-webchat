@@ -21,6 +21,8 @@ import path from 'path';
 
 import { parse, stringify } from 'yaml';
 
+import { openNoFollow } from '../../no-follow-fs.js';
+
 export interface Translated {
   text: string;
   notes: string[];
@@ -66,13 +68,30 @@ class Ctx {
     }
     return real;
   }
+  /**
+   * A file's text. Opened along the resolved path (which has no links) one
+   * step at a time with O_NOFOLLOW, and checked on the open fd: a step the
+   * agent swaps for a link after the check fails the open, never reaches a
+   * host file.
+   */
   read(fromDir: string, p: string, what: string, max = MAX_FILE_BYTES): string | null {
     const real = this.inside(fromDir, p, what);
     if (!real) return null;
-    const st = fs.statSync(real);
-    if (!st.isFile()) return (this.errors.push(`${what}: ${p} is not a file`), null);
-    if (st.size > max) return (this.errors.push(`${what}: ${p} is larger than ${Math.round(max / 1024)} KB`), null);
-    return fs.readFileSync(real, 'utf8');
+    let fd: number | null;
+    try {
+      fd = openNoFollow(this.root, path.relative(this.root, real));
+    } catch {
+      fd = null;
+    }
+    if (fd === null) return (this.errors.push(`${what}: ${p} changed while it was read`), null);
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile()) return (this.errors.push(`${what}: ${p} is not a file`), null);
+      if (st.size > max) return (this.errors.push(`${what}: ${p} is larger than ${Math.round(max / 1024)} KB`), null);
+      return fs.readFileSync(fd, 'utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
   }
 }
 

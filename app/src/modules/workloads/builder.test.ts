@@ -1,6 +1,26 @@
-import { describe, expect, it } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
-import { builderCacheVolume, builderName, changedImages, cleanManifest } from './builder.js';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+
+// Docker stood in: each call goes to `docker.on` (the test's), which may act on the file system meanwhile.
+const docker = vi.hoisted(() => ({
+  on: null as null | ((args: string[]) => { stdout?: string; fail?: string }),
+}));
+vi.mock('child_process', async (orig) => ({
+  ...(await orig<typeof import('child_process')>()),
+  execFile: (_cmd: string, args: string[], _opts: unknown, cb: (err: unknown, out?: unknown) => void) => {
+    const r = docker.on?.(args) ?? {};
+    if (r.fail) cb(Object.assign(new Error(r.fail), { stderr: r.fail }));
+    else cb(null, { stdout: r.stdout ?? '', stderr: '' });
+  },
+}));
+
+const { buildImage, builderCacheVolume, builderName, changedImages, cleanManifest } = await import('./builder.js');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wl-builder-'));
+afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const blob = (c: string): string => `blobs/sha256/${c.repeat(64)}`;
 
@@ -53,5 +73,47 @@ describe('the image a build hands back', () => {
     expect(builderName('ag-1111-abcdefgh')).not.toBe(builderName('ag-2222-abcdefgh'));
     expect(builderName('ag-1')).toMatch(/^ncb-[a-z0-9]+-[a-f0-9]{12}$/);
     expect(builderCacheVolume('ag-1')).toBe(`${builderName('ag-1')}-cache`);
+  });
+});
+
+describe('the Dockerfile a build reads', () => {
+  it("is the checked text, pinned in NanoClaw's own folder: nothing is written into the context", async () => {
+    // The agent's folder, NanoClaw's copy of the context (cp -a keeps a link to the agent's folder),
+    // and a host file the agent wants overwritten.
+    const ws = path.join(tmp, 'ws');
+    const copy = path.join(tmp, 'copy');
+    const victim = path.join(tmp, 'victim');
+    const work = path.join(tmp, 'work');
+    for (const d of [path.join(ws, 'real'), copy, victim]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(victim, 'Dockerfile'), 'original\n');
+    const text = 'FROM alpine:3\nRUN echo hi\n';
+    fs.writeFileSync(path.join(ws, 'real', 'Dockerfile'), text);
+    fs.symlinkSync(path.join(ws, 'real'), path.join(copy, 'sub'));
+    let file = '';
+    docker.on = (args) => {
+      if (args[0] === 'buildx' && args[1] === 'du') {
+        // While the builder's cache is read, the agent swaps its own folder for a link to the host's.
+        fs.renameSync(path.join(ws, 'real'), path.join(ws, 'real.bak'));
+        fs.symlinkSync(victim, path.join(ws, 'real'));
+        return { stdout: `Description: pulled from docker.io/library/alpine:3@sha256:${'a'.repeat(64)}\n` };
+      }
+      if (args[0] === 'buildx' && args[1] === 'build') {
+        file = args[args.indexOf('--file') + 1]!;
+        return { fail: 'stop here' };
+      }
+      return {};
+    };
+    await expect(
+      buildImage(
+        { name: 'ncb-test-builder', proxy: 'http://p:p@192.0.2.1:1', agentGroupId: 'ag' },
+        { context: copy, dockerfile: 'sub/Dockerfile', dockerfileText: text },
+        'nc-x:built',
+        work,
+      ),
+    ).rejects.toThrow(/stop here/);
+    expect(fs.readFileSync(path.join(victim, 'Dockerfile'), 'utf8')).toBe('original\n');
+    expect(file.startsWith(work + path.sep)).toBe(true);
+    expect(fs.readFileSync(file, 'utf8')).toBe(`FROM alpine:3@sha256:${'a'.repeat(64)}\nRUN echo hi\n`);
+    docker.on = null;
   });
 });

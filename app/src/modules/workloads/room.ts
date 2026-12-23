@@ -112,6 +112,9 @@ export async function withRoomToRun<T>(w: Sized, start: () => Promise<T>): Promi
   }
 }
 
+/** Is a start of this stack in progress (its row may still say stopped or failed)? */
+export const isStarting = (w: Pick<Workload, 'agentGroupId' | 'name'>): boolean => starting.has(keyOf(w));
+
 export function __resetRoomForTest(): void {
   starting.clear();
   queue = Promise.resolve();

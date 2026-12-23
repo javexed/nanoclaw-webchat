@@ -11,7 +11,7 @@ import { audit } from '../../audit.js';
 import { GROUPS_DIR } from '../../config.js';
 import { getAgentGroup } from '../../db/agent-groups.js';
 import { log } from '../../log.js';
-import { isPlainFile, readNoFollow } from '../../no-follow-fs.js';
+import { isPlainFile, readNoFollow, readNoFollowBytes } from '../../no-follow-fs.js';
 import { availableOn, getMember, isolationRefusal } from '../machines/members.js';
 import { isOldApproval, upgradeOldApproval, type Upgrade } from './approval-upgrade.js';
 import { stillCarried } from './carried-caps.js';
@@ -87,6 +87,8 @@ import {
   type Workload,
 } from './store.js';
 
+/** A Dockerfile (or its .dockerignore) larger than this is refused. */
+const MAX_DOCKERFILE_BYTES = 1024 * 1024;
 export const WORKLOAD_NAME_RE = /^[a-z][a-z0-9-]{0,28}[a-z0-9]$/;
 /** A first deploy runs this long; Extend makes it this long from today again. */
 export const DEFAULT_DAYS = 30;
@@ -316,11 +318,22 @@ async function buildService(
   if (!want?.dockerfile || !want.args) throw new Error(`${name}: its build was never approved`);
   const context = await copyBuildContext(dir, String(b.context ?? '.'), path.join(workDir(w.id), 'build', name));
   const dfRel = plainSegments(dockerfileOf(b), 'build.dockerfile').join('/');
-  const df = path.join(context, dfRel);
-  const st = fs.lstatSync(df, { throwIfNoEntry: false });
-  if (!st || !st.isFile()) throw new Error(`${name}: the Dockerfile must be a plain file`);
-  if (hashText(fs.readFileSync(df, 'utf-8')) !== want.dockerfile)
+  // Read once, with no link at any step (the copy keeps the context's links): this text is what is
+  // hashed, pinned and built; buildx never reads a path in the context for it (builder.ts).
+  const plain = (rel: string): string | null => {
+    try {
+      return readNoFollowBytes(context, rel, MAX_DOCKERFILE_BYTES)?.toString('utf-8') ?? null;
+    } catch {
+      throw new Error(
+        `${name}: ${rel} must be a plain file (up to 1 MB) in the build context, not a link or through one`,
+      );
+    }
+  };
+  const dockerfileText = plain(dfRel);
+  if (dockerfileText === null) throw new Error(`${name}: the Dockerfile must be a plain file`);
+  if (hashText(dockerfileText) !== want.dockerfile)
     throw new Error(`${name}: the Dockerfile changed since the approval: run \`ncl workloads up\` for a new card`);
+  const dockerignoreText = plain(`${dfRel}.dockerignore`);
   if (hashArgs(b.args) !== want.args)
     throw new Error(`${name}: the build args changed since the approval: run \`ncl workloads up\` for a new card`);
   // A stack holding secrets: every file built from must be the approved ones, checked in the copy.
@@ -328,7 +341,14 @@ async function buildService(
     throw new Error(`${name}: its build files changed since the approval: run \`ncl workloads up\` for a new card`);
   await buildImage(
     builder,
-    { context, dockerfile: dfRel, target: b.target ? String(b.target) : undefined, args: b.args },
+    {
+      context,
+      dockerfile: dfRel,
+      dockerfileText,
+      dockerignoreText,
+      target: b.target ? String(b.target) : undefined,
+      args: b.args,
+    },
     builtImageName(w, name),
     path.join(workDir(w.id), 'image', name),
     { pull },
@@ -494,6 +514,11 @@ async function deployOnce(w: Workload, agentGroupId: string, opts: DeployOpts = 
         state: 'running',
         lastError: `not deployed, the previous version is still running: ${why}`.slice(-2000),
       });
+    // Some containers may have started: a failed stack holds no room (room.ts), so none may run.
+    if (swapping)
+      await compose(w, ['stop'], 300_000).catch((e) =>
+        log.warn('Could not stop a stack that failed to deploy', { workloadId: w.id, err: String(e).slice(0, 200) }),
+      );
     return updateWorkload(w.id, { state: 'failed', lastError: why.slice(-2000) });
   }
   // On a worker the agent reaches its stack through its proxy over the link (index.ts).

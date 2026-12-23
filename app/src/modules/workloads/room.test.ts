@@ -260,6 +260,18 @@ describe('workloads-slice.sh --memory', () => {
     expect(print('12288M')).toMatch(/^MemoryHigh=11059M\nMemoryMax=12288M$/m);
   });
 
+  it('reads a leading zero as decimal, never octal, and writes nothing half-computed', () => {
+    expect(print('08%')).toMatch(/^MemoryHigh=7%\nMemoryMax=8%$/m);
+    expect(print('09%')).toMatch(/^MemoryHigh=8%\nMemoryMax=9%$/m);
+    expect(print('0300M')).toMatch(/^MemoryHigh=270M\nMemoryMax=300M$/m);
+    const withCpus = execFileSync(
+      'bash',
+      [script, '--name', 'nanoclaw-wl-test.slice', '--memory', '40%', '--cpus', '08', '--tasks', '0100', '--print'],
+      { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    expect(withCpus).toMatch(/^TasksMax=100\nCPUQuota=800%$/m);
+  });
+
   it('refuses a share outside 5–99% and anything else', () => {
     for (const bad of ['3%', '100%', '8g', '40 %', '-1G', '128M'])
       expect(() => print(bad), bad).toThrow(/--memory must/);

@@ -3,6 +3,7 @@
  * what is not is left for policy.ts to refuse, and nothing is read from
  * outside the workspace.
  */
+import { spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -158,6 +159,52 @@ services:
     );
     expect(t.errors.join('\n')).toMatch(/a: secrets are not supported here/);
     expect(t.text).not.toContain('not-for-the-database');
+  });
+
+  // Another process flips `at` between what it is and a link to `to`, as an agent would from its container.
+  const flip = (at: string, to: string): { stop: () => Promise<void> } => {
+    const script = `
+      const fs = require('fs'); const [at, to] = process.argv.slice(1);
+      const end = Date.now() + 20000;
+      while (Date.now() < end) {
+        try { fs.renameSync(at, at + '.real'); fs.symlinkSync(to, at); } catch {}
+        try { fs.unlinkSync(at); fs.renameSync(at + '.real', at); } catch {}
+      }`;
+    const child = spawn(process.execPath, ['-e', script, at, to], { stdio: 'ignore' });
+    return {
+      stop: () =>
+        new Promise((resolve) => {
+          child.once('exit', () => resolve());
+          child.kill('SIGKILL');
+        }),
+    };
+  };
+
+  it.each([
+    ['the file itself', 'race/sub/app.env', 'host.env'],
+    ['a folder on its path', 'race/sub', ''],
+  ])('never reads a host file when %s is swapped for a link meanwhile', async (_what, swapped, target) => {
+    fs.writeFileSync(path.join(outside, 'host.env'), 'K=host-secret\n');
+    fs.writeFileSync(path.join(outside, 'app.env'), 'K=host-secret\n');
+    write('race/sub/app.env', 'K=mine\n');
+    write('race/sub/conf.txt', 'mine\n');
+    fs.writeFileSync(path.join(outside, 'conf.txt'), 'host-secret\n');
+    const text =
+      'configs:\n  c: { file: ./sub/conf.txt }\nservices:\n  a:\n    image: busybox\n    env_file: [sub/app.env]\n    configs: [c]\n';
+    const swap = flip(path.join(root, swapped), path.join(outside, target));
+    let reads = 0;
+    try {
+      const end = Date.now() + 1500;
+      while (Date.now() < end) {
+        const t = translateCompose(text, root, path.join(root, 'race'));
+        if (!t.errors.length) reads++;
+        expect(t.text).not.toContain('host-secret');
+      }
+    } finally {
+      await swap.stop();
+    }
+    fs.rmSync(path.join(root, 'race'), { recursive: true, force: true });
+    expect(reads).toBeGreaterThan(0);
   });
 
   it('an optional env_file outside the workspace is refused whether or not it exists', () => {

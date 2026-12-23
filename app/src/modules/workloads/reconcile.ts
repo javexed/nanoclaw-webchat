@@ -37,10 +37,18 @@ import {
 } from './control.js';
 import { diskLevel, gb, measureDisk, recordUsage, type DiskLevel } from './disk.js';
 import { isLinked } from '../machines/links.js';
-import { compose, joinAgentContainers, LOCAL_NODE, remakeLegacyNetworks, workDir } from './docker.js';
+import {
+  compose,
+  joinAgentContainers,
+  legacyBuiltImageName,
+  LOCAL_NODE,
+  remakeLegacyNetworks,
+  workDir,
+} from './docker.js';
 import { dayText, notifyWorkloadAgent } from './notify.js';
 import { lastOpened, USED_WITHIN_MS } from './opened.js';
 import { preflightDue, runPreflight, type PreflightResult } from './preflight.js';
+import { isStarting } from './room.js';
 import { allNetworks, listWorkloads, quotaFor, updateWorkload, type Workload } from './store.js';
 import { reconcileWorkerIsolation } from './worker-isolation.js';
 import { syncWorkloadEgress } from './egress.js';
@@ -65,6 +73,8 @@ export interface ReconcileDeps {
   stop: typeof stopWorkload;
   notify: typeof notifyWorkloadAgent;
   ps: (w: Workload) => Promise<string>;
+  /** Stop a stack's containers, leaving its row as it is (a failed or stopped stack found running). */
+  halt?: (w: Workload) => Promise<unknown>;
   join: typeof joinAgentContainers;
   measure: typeof measureDisk;
   backup: typeof backupWorkload;
@@ -82,6 +92,7 @@ const defaults: ReconcileDeps = {
   stop: stopWorkload,
   notify: notifyWorkloadAgent,
   ps: (w) => compose(w, ['ps', '--all', '--format', 'json'], 60_000),
+  halt: (w) => compose(w, ['stop'], 300_000),
   join: joinAgentContainers,
   measure: measureDisk,
   backup: backupWorkload,
@@ -106,7 +117,14 @@ async function checkDisk(deps: ReconcileDeps): Promise<void> {
   // Every node's stacks count toward the agent's quota (disk.ts: Docker's use on central, backups for all).
   const live = (await listWorkloads()).filter((w) => w.state !== 'deleted');
   if (!live.length) return;
-  const byAgent = recordUsage(live, await deps.measure(live, (w) => Object.values(serviceImages(w))));
+  // Built ones also under their old name, until the next deploy builds them under the new one.
+  const images = (w: Workload): string[] => [
+    ...Object.values(serviceImages(w)),
+    ...Object.entries(w.stack.compose.services)
+      .filter(([, svc]) => svc.build !== undefined)
+      .map(([n]) => legacyBuiltImageName(w, n)),
+  ];
+  const byAgent = recordUsage(live, await deps.measure(live, images));
   for (const [agent, bytes] of byAgent) {
     const q = await quotaFor(agent);
     const level = diskLevel(bytes, q.diskGb);
@@ -207,6 +225,10 @@ export async function reconcileWorkloads(now = Date.now(), deps: ReconcileDeps =
     log.warn('Workload reconcile failed', { err: String(err).slice(0, 200) }),
   );
   for (let w of await listWorkloads()) {
+    if (holdsNoRoomButRuns(w)) {
+      await haltIfRunning(w, deps);
+      continue;
+    }
     if (w.state !== 'running') continue;
     // A worker that is not linked cannot be asked: its stacks wait until it links again.
     if (w.node !== LOCAL_NODE && !isLinked(w.node)) continue;
@@ -233,6 +255,31 @@ export async function reconcileWorkloads(now = Date.now(), deps: ReconcileDeps =
     } catch (err) {
       log.warn('Workload reconcile failed', { workloadId: w.id, err: String(err).slice(0, 200) });
     }
+  }
+}
+
+/**
+ * A stack that holds no room (room.ts: failed, or stopped and not asleep)
+ * must run no container: one left running (a deploy that failed half-way, a
+ * stop that did not finish) would use memory no ceiling counts. Not while a
+ * start of it is in progress.
+ */
+const holdsNoRoomButRuns = (w: Workload): boolean =>
+  (w.state === 'failed' || (w.state === 'stopped' && w.asleepAt === null)) &&
+  (w.node === LOCAL_NODE || isLinked(w.node)) &&
+  !isStarting(w) &&
+  !deployInFlight(w.id) &&
+  // Never deployed this far (a first deploy that failed early): nothing to ask Compose about.
+  fs.existsSync(path.join(workDir(w.id), 'stack.yml'));
+
+async function haltIfRunning(w: Workload, deps: ReconcileDeps): Promise<void> {
+  try {
+    const running = parsePs(await deps.ps(w)).filter((c) => String(c.State ?? '').toLowerCase() === 'running');
+    if (!running.length || isStarting(w) || deployInFlight(w.id)) return;
+    log.warn('Stopping containers of a workload that holds no room', { workloadId: w.id, state: w.state });
+    await (deps.halt ?? defaults.halt!)(w);
+  } catch (err) {
+    log.warn('Workload reconcile failed', { workloadId: w.id, err: String(err).slice(0, 200) });
   }
 }
 

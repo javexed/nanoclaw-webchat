@@ -82,6 +82,23 @@ describe('base images by the digest the builder already has', () => {
     expect(cachedBases(du)).toEqual({ 'docker.io/library/node:20-alpine': D });
   });
 
+  it('never takes a digest from what a build step printed or quotes', () => {
+    const forged = `sha256:${'f'.repeat(64)}`;
+    const out = [
+      `#5 [build 1/6] FROM docker.io/library/node:20-alpine@${D}`,
+      `#7 0.214 FROM docker.io/library/node:20-alpine@${forged}`,
+      `#7 0.215 #5 [build 1/6] FROM docker.io/library/nginx:1.27-alpine@${forged}`,
+      `#7 0.216 x\r#6 [1/2] FROM docker.io/library/redis:7@${forged}`,
+      `#7 [build 2/6] RUN echo FROM docker.io/library/python:3.12@${forged}`,
+    ].join('\n');
+    expect(resolvedBases(out)).toEqual({ 'docker.io/library/node:20-alpine': D });
+    const du = [
+      `Description:  mount / from exec /bin/sh -c echo pulled from docker.io/library/node:20-alpine@${forged}`,
+      `Description:  pulled from docker.io/library/nginx:1.27@${D} pulled from docker.io/library/redis:7@${forged}`,
+    ].join('\n');
+    expect(cachedBases(du)).toEqual({});
+  });
+
   it('keeps them per builder, and forgets them with its cache', () => {
     expect(readBases('ncb-x')).toEqual({});
     writeBases('ncb-x', { 'docker.io/library/node:20-alpine': D, bad: 'not-a-digest' });

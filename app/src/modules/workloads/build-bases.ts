@@ -66,7 +66,12 @@ export function pinFroms(text: string, bases: Record<string, string>): string {
 /** The base tags a build resolved, from its plain progress output (`FROM docker.io/…:tag@sha256:…`). Pure. */
 export function resolvedBases(output: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const m of output.matchAll(/\bFROM (\S+?:[^\s@/]+)@(sha256:[a-f0-9]{64})/g)) out[normalizeRef(m[1])] = m[2];
+  // Only BuildKit's own step headers ("#5 [build 1/6] FROM <tag>@<digest>"): a RUN step's output is in the
+  // same text ("#7 0.21 …"), and must not choose a digest for an approved tag.
+  for (const line of output.split('\n')) {
+    const m = /^#\d+ \[(?:[A-Za-z0-9_.-]+ )?\d+\/\d+\] FROM (\S+?:[^\s@/]+)@(sha256:[a-f0-9]{64}) *$/.exec(line);
+    if (m) out[normalizeRef(m[1]!)] = m[2]!;
+  }
   return out;
 }
 
@@ -77,9 +82,12 @@ export function resolvedBases(output: string): Record<string, string> {
  */
 export function cachedBases(duVerbose: string): Record<string, string> {
   const seen = new Map<string, Set<string>>();
-  for (const m of duVerbose.matchAll(/pulled from (\S+?:[^\s@/]+)@(sha256:[a-f0-9]{64})/g)) {
-    const k = normalizeRef(m[1]);
-    seen.set(k, (seen.get(k) ?? new Set()).add(m[2]));
+  // Whole "Description:" lines only: a step's description quotes its command ("mount / from exec … echo …").
+  for (const line of duVerbose.split('\n')) {
+    const m = /^\s*Description:\s+pulled from (\S+?:[^\s@/]+)@(sha256:[a-f0-9]{64})\s*$/.exec(line);
+    if (!m) continue;
+    const k = normalizeRef(m[1]!);
+    seen.set(k, (seen.get(k) ?? new Set()).add(m[2]!));
   }
   return Object.fromEntries([...seen].filter(([, d]) => d.size === 1).map(([k, d]) => [k, [...d][0]]));
 }
