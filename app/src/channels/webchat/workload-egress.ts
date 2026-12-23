@@ -58,6 +58,7 @@ import type { Duplex } from 'stream';
 
 import { CONTAINER_RUNTIME_BIN } from '../../container-runtime.js';
 import { log } from '../../log.js';
+import { workloadHostServices } from '../../modules/workloads/settings.js';
 
 import {
   answer,
@@ -413,6 +414,8 @@ export interface WorkloadEgressDeps {
   resolve?: (host: string) => Promise<string>;
   /** The model registry's Ollama servers, null when it could not be read yet; default: workloadOllamaTargets. */
   ollamaTargets?: () => Promise<Array<{ host: string; port: number }> | null>;
+  /** Services on this host a stack may reach (address:port); default: NANOCLAW_WORKLOAD_HOST_SERVICES. */
+  hostServices?: () => string[];
   /** Open a connection to an address the checks passed; default: TCP. */
   dial?: (address: string, port: number) => Promise<Duplex>;
 }
@@ -520,7 +523,10 @@ export async function serveWorkloadEgressClient(
     literal ||
     (resolvedAddressListed(req.host, address, req.port, caller.approved) &&
       workloadEgressAllowed(address, req.port, caller.approved, mode, allowlist, own));
-  if (!workloadAddressAllowed(address, listed, await (deps.forbidden ?? dockerSubnets)()))
+  // A service on this host the operator named (NANOCLAW_WORKLOAD_HOST_SERVICES):
+  // that exact address:port only, and only when the approved list names it literally.
+  const hostService = literal && (deps.hostServices ?? workloadHostServices)().includes(`${address}:${req.port}`);
+  if (!hostService && !workloadAddressAllowed(address, listed, await (deps.forbidden ?? dockerSubnets)()))
     return refuse(
       `blocked by NanoClaw network policy: ${req.host} resolves to ${address}, which a workload may not reach (a private address must be listed as address:port itself)`,
     );

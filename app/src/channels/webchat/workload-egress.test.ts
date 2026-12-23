@@ -292,6 +292,37 @@ describe('the workload egress proxy', () => {
     expect(dialled).toEqual([]);
   });
 
+  describe('a service on this host the operator named', () => {
+    beforeEach(() => {
+      deps.hostServices = () => ['127.0.0.1:18181'];
+      caller!.approved.push('127.0.0.1:18181');
+      deps.allowlist = async () => ['127.0.0.1:18181'];
+    });
+
+    it('dials that exact address:port when approved and on the agent list', async () => {
+      expect(await ask('CONNECT 127.0.0.1:18181 HTTP/1.1\r\n\r\n', 'x')).toContain('echo:x');
+      expect(dialled).toEqual(['127.0.0.1:18181']);
+    });
+
+    it('refuses it once the operator drops it, or the agent list does', async () => {
+      deps.hostServices = () => [];
+      expect(await ask('CONNECT 127.0.0.1:18181 HTTP/1.1\r\n\r\n')).toContain('403');
+      deps.hostServices = () => ['127.0.0.1:18181'];
+      deps.allowlist = async () => [];
+      expect(await ask('CONNECT 127.0.0.1:18181 HTTP/1.1\r\n\r\n')).toContain('403');
+      expect(dialled).toEqual([]);
+    });
+
+    it('refuses another port on the address, and a name that resolves to it', async () => {
+      caller!.approved.push('127.0.0.1:18182', 'relay.example.com');
+      deps.allowlist = async () => ['127.0.0.1:18181', '127.0.0.1:18182', 'relay.example.com'];
+      expect(await ask('CONNECT 127.0.0.1:18182 HTTP/1.1\r\n\r\n')).toContain('403');
+      deps.resolve = async () => '127.0.0.1';
+      expect(await ask('CONNECT relay.example.com:18181 HTTP/1.1\r\n\r\n')).toContain('403');
+      expect(dialled).toEqual([]);
+    });
+  });
+
   it('refuses metadata, loopback and this host even when the name and its address are listed', async () => {
     deps.mode = async () => 'open';
     for (const addr of ['169.254.169.254', '127.0.0.1', '100.96.1.2', '172.17.0.1', '198.18.0.10']) {
