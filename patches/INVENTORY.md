@@ -215,8 +215,11 @@ src/session-manager.ts
 src/templates/create-agent.test.ts
     test timeout for slow CI runners
 
-## PRODUCT — shrink via seam registries (58)
+## PRODUCT — shrink via seam registries (59)
 
+container/cli-tools.json
+    Claude Code 2.1.354 (Opus 5.6 and Sonnet 5.6), with the SDK pin (container/agent-runner/package.json);
+    upstream is on 2.1.352. DELETE when upstream bumps past it.
 src/seam/session-hooks.ts
     two additions to the seam's session hooks: turn gates are told whether the
     delivery wakes the agent (`wake`; false = context only), so a gate may let

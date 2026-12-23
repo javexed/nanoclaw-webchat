@@ -328,6 +328,12 @@ export async function safeFetch(url: string, init?: RequestInit, opts: SafeFetch
 // is worse than accepting a typo (which surfaces on the agent's next turn).
 // Update when Anthropic ships new models.
 export const KNOWN_ANTHROPIC_MODELS = [
+  'claude-opus-5-6',
+  'claude-sonnet-5-6',
+  'claude-haiku-5-5',
+  'claude-fable-5-2',
+  'claude-opus-5-5',
+  'claude-sonnet-5-5',
   'claude-opus-5',
   'claude-sonnet-5',
   'claude-fable-5',
