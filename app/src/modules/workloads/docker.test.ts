@@ -52,7 +52,13 @@ describe('what Compose is given', () => {
         },
         '/data/workloads-docker',
       ),
-    ).toEqual({ PATH: '/bin', HOME: '/h', DOCKER_HOST: 'unix:///x', DOCKER_CONFIG: '/data/workloads-docker' });
+    ).toEqual({
+      PATH: '/bin',
+      HOME: '/h',
+      DOCKER_HOST: 'unix:///x',
+      DOCKER_CONFIG: '/data/workloads-docker',
+      BUILDX_GIT_INFO: 'false',
+    });
   });
 
   it('knows agent containers by NanoClaw’s name, not by label', () => {

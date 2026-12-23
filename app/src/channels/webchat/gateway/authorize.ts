@@ -3,9 +3,9 @@
 import type { GatewayRoute } from './store.js';
 
 export interface Caller {
-  /** NanoClaw user id, or `token:<name>` for a service token. */
+  /** NanoClaw user id. */
   userId: string;
-  /** oidc | proxy-header | tailscale | token */
+  /** oidc | proxy-header | tailscale */
   source: string;
 }
 
@@ -25,9 +25,6 @@ export function registerWorkloadAppAccess(fn: WorkloadAppAccess | null): void {
 }
 
 export async function authorize(route: GatewayRoute, caller: Caller, deps: AuthorizeDeps): Promise<Decision> {
-  // A service token was minted for this route alone (lookupToken checks the
-  // route), and is the route's own grant: no allow list applies to it.
-  if (caller.source === 'token') return { ok: true };
   if (route.minAuth === 'oidc' && caller.source !== 'oidc') return { ok: false, reason: 'weak-sign-in' };
   // Owners can always reach what they publish.
   if (await deps.isOwner(caller.userId)) return { ok: true };

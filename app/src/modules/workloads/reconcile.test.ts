@@ -121,6 +121,32 @@ describe('reconciling workloads', () => {
     }
   });
 
+  it('never stops a stack that started since this sweep listed it', async () => {
+    const w = await updateWorkload((await running('ag-1', 'back')).id, { state: 'stopped' });
+    fs.mkdirSync(workDir(w.id), { recursive: true });
+    fs.writeFileSync(path.join(workDir(w.id), 'stack.yml'), 'services: {}\n');
+    try {
+      await reconcileWorkloads(1, {
+        ...deps,
+        ps: async () => {
+          await updateWorkload(w.id, { state: 'running' });
+          return '{"Service":"web","State":"running"}';
+        },
+      });
+      expect(log.filter((l) => l.startsWith('halt'))).toEqual([]);
+    } finally {
+      fs.rmSync(workDir(w.id), { recursive: true, force: true });
+    }
+  });
+
+  it('leaves a stack alone while its Compose project is not known', async () => {
+    const w = await running('ag-1', 'older');
+    await getDb().run('UPDATE workloads SET compose_project = NULL WHERE id = ?', w.id);
+    psOut = '';
+    await reconcileWorkloads(1, deps);
+    expect((await listWorkloads()).find((x) => x.id === w.id)?.state).toBe('running');
+  });
+
   it('leaves stacks alone when the preflight merely could not run', async () => {
     await running('ag-1', 'notes');
     pre = { ok: false, reason: 'could not run', isolationOpen: false, at: 0 };

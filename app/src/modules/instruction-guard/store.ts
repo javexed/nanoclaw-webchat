@@ -758,7 +758,8 @@ type NestedVisit = (parent: AnchoredDir, rel: string, name: string, st: fs.Stats
  * millions of files took the synchronous walk seconds, during which the host
  * answered nothing; with a list, the check only opens the files on it.
  */
-const nestedLists = new Map<string, { at: number; rels: string[] }>();
+type NestedList = { at: number; rels: string[] };
+const nestedLists = new Map<string, NestedList>();
 const NESTED_LIST_MS = 60_000;
 /** Entries the asynchronous walk reads before it lets the host do other work. */
 const NESTED_YIELD_EVERY = 500;
@@ -801,9 +802,11 @@ async function listNestedAsync(dir: AnchoredDir): Promise<string[]> {
  * Walk the nested instruction files of the group folders this group's checks
  * read, without holding the host: the checks that follow within
  * NESTED_LIST_MS open only the files found. Never throws (a check without a
- * list walks itself).
+ * list walks itself). Returns what forgets these lists once the check is over,
+ * so a later check walks again; a list another spawn made meanwhile stays.
  */
-export async function prefetchNestedInstructions(group: GroupRef): Promise<void> {
+export async function prefetchNestedInstructions(group: GroupRef): Promise<() => void> {
+  const made: Array<[string, NestedList]> = [];
   for (const file of GUARDED_FILES) {
     if (file.kind !== 'nested') continue;
     const root = rootOf(group, file);
@@ -812,7 +815,9 @@ export async function prefetchNestedInstructions(group: GroupRef): Promise<void>
       const { dir } = openParent(root, file.segments, false);
       if (!dir) continue;
       try {
-        nestedLists.set(listKey(root, file), { at: Date.now(), rels: await listNestedAsync(dir) });
+        const list = { at: Date.now(), rels: await listNestedAsync(dir) };
+        nestedLists.set(listKey(root, file), list);
+        made.push([listKey(root, file), list]);
       } finally {
         dir.close();
       }
@@ -820,11 +825,9 @@ export async function prefetchNestedInstructions(group: GroupRef): Promise<void>
       log.warn('Instruction guard: could not list nested instruction files ahead', { agentGroupId: group.id, err });
     }
   }
-}
-
-/** Forget the lists (the spawn check that used them is over): a later check walks again. */
-export function forgetNestedInstructionLists(): void {
-  nestedLists.clear();
+  return () => {
+    for (const [key, list] of made) if (nestedLists.get(key) === list) nestedLists.delete(key);
+  };
 }
 
 /** Visit the listed nested files (a list from listNestedAsync), opening each one's folders without following links. */

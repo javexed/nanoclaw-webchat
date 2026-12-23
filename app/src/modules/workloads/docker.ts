@@ -32,7 +32,13 @@ import { defaultComposeProject, type Workload } from './store.js';
 import { secretEnvFor } from './secrets.js';
 import { ALIASES_KEY } from './translate.js';
 import { withCarried } from './carried-caps.js';
-import { inspectNetwork, isLegacyNetwork, migrateLegacyNetwork, type DockerRun } from './network-migrate.js';
+import {
+  finishNetworks,
+  inspectNetwork,
+  isLegacyNetwork,
+  migrateLegacyNetwork,
+  type DockerRun,
+} from './network-migrate.js';
 
 const run = promisify(execFile);
 const MAX_OUTPUT = 20_000;
@@ -255,6 +261,9 @@ export async function remakeIfLegacy(idx: number, docker: DockerRun = dockerHere
 
 /** Every legacy network of this install here, once after a start (reconcile.ts). */
 export async function remakeLegacyNetworks(docker: DockerRun = dockerHere): Promise<string[]> {
+  await finishNetworks(docker, async (name, idx) => {
+    await docker(networkCreateArgs(name, idx, bridgeName(idx)));
+  });
   const prefix = `nc-wl-${INSTALL_SLUG}-`;
   const names = (
     await docker(['network', 'ls', '--filter', `label=nanoclaw-workloads=${INSTALL_SLUG}`, '--format', '{{.Name}}'])
@@ -334,6 +343,8 @@ export function dockerEnv(env: NodeJS.ProcessEnv = process.env, configDir = dock
   return {
     ...Object.fromEntries(keep.filter((k) => env[k] !== undefined).map((k) => [k, env[k]])),
     DOCKER_CONFIG: configDir,
+    // buildx would run this host's git inside the build context, a repository the agent wrote.
+    BUILDX_GIT_INFO: 'false',
   };
 }
 
@@ -730,6 +741,10 @@ export async function refuseReservedImageLabels(images: string[]): Promise<void>
 
 /** Drop this stack's replaced (untagged) images: they would only fill the disk. */
 export async function pruneOldImages(w: Workload): Promise<void> {
+  // What it now runs is under the new name: the old one would keep the replaced image. One in use is left.
+  for (const [name, svc] of Object.entries(w.stack.compose.services))
+    if (svc.build !== undefined && w.node === LOCAL_NODE)
+      await dockerOn(w.node, ['image', 'rm', legacyBuiltImageName(w, name)]).catch(() => undefined);
   await dockerOn(w.node, [
     'image',
     'prune',

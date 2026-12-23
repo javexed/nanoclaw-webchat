@@ -3349,6 +3349,9 @@ export function computeSwCacheVersion(publicDir: string): string {
     return 'nanoclaw-chat-dev';
   }
   const hash = createHash('sha256');
+  // The worker keeps each page with its policy: a setting that changes the policy must reach pages already kept.
+  if (appPathsEnabled()) hash.update('policy:app-paths');
+  if (internetProbe()) hash.update('policy:probe');
   for (const name of entries) {
     if (name === 'sw.js') continue;
     const fp = path.join(publicDir, name);

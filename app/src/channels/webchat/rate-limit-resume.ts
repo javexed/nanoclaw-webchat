@@ -47,7 +47,8 @@ export async function queueRateLimitResume(
     });
     log.info('Rate limit: resume queued', { sessionId: t.sessionId, agentGroupId: t.agentGroupId, due });
   } catch (err) {
-    // Already queued (the same id), or the session is gone: nothing more to do.
-    log.debug('Rate limit: resume not queued', { sessionId: t.sessionId, err: String(err) });
+    // The same id: already queued. Anything else breaks what the notice told the person.
+    if (/UNIQUE constraint|already exists/i.test(String(err))) return;
+    log.warn('Rate limit: resume not queued', { sessionId: t.sessionId, err: String(err).slice(0, 200) });
   }
 }

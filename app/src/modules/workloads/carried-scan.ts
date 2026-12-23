@@ -5,7 +5,9 @@
  * exists and ran without cap_drop: ALL, i.e. with Docker's default set, which
  * its image may rely on. A stack whose containers already drop ALL, or have
  * gone, carries nothing. Checked once per row (the result is stored, an empty
- * list included); a node that can't be asked is tried at the next sweep.
+ * list included); a node that can't be asked is tried at the next sweep, and
+ * so is a row whose Compose project is not known yet (compose-project.ts):
+ * under a guessed name its containers would seem gone.
  */
 import { getDb } from '../../db/connection.js';
 import { log } from '../../log.js';
@@ -60,7 +62,7 @@ const defaults: ScanDeps = {
 export async function scanCarriedCaps(deps: ScanDeps = defaults): Promise<number> {
   const rows = (await getDb().all(
     `SELECT id, agent_group_id, name, node, compose_project, stack_json FROM workloads
-      WHERE carried_caps IS NULL AND state != 'deleted'`,
+      WHERE carried_caps IS NULL AND compose_project IS NOT NULL AND state != 'deleted'`,
   )) as {
     id: string;
     agent_group_id: string;

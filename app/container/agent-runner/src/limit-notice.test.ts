@@ -42,10 +42,28 @@ describe('limit notices: one per conversation per reset', () => {
     const n = rateLimit(resets);
     expect(n.resetsAt).toBe(resets);
     expect(n.content[LIMIT_RESETS_AT_FIELD]).toBe(resets);
-    expect(String(n.content.text)).toContain("I'll carry on once it resets");
-    // No known reset: nothing resumes the agent, so the person is asked to resend.
-    expect(String(rateLimit(null).content.text)).toContain('Send that again in a bit');
+    expect(String(n.content.text)).toContain('Send that again in a bit');
     expect(LIMIT_RESETS_AT_FIELD in limitNotice('quota', `Out of credits (resets ${resets})`).content).toBe(false);
+  });
+
+  it('promises to carry on only where something resumes the agent: webchat, with a known reset', () => {
+    const textIn = (conversation: string, at: string | null): string => {
+      resetLimitNotices();
+      const n = rateLimit(at);
+      expect(noteLimit(conversation, n, now)).toBe(true);
+      return String(n.content.text);
+    };
+    expect(textIn('webchat:room-a:', resets)).toContain("I'll carry on once it resets");
+    expect(textIn('webchat:room-a:', resets)).not.toContain('Send that again');
+    expect(textIn('webchat:room-a:', null)).toContain('Send that again in a bit');
+    expect(textIn('slack:C1:', resets)).toContain('Send that again in a bit');
+    // The notice one conversation got, re-used for another, is worded for that one.
+    textIn('webchat:room-a:', resets);
+    const slack = limitCoversFailure('slack:C1:', now + 1000) as { content: { text: string } };
+    expect(slack.content.text).toContain('Send that again in a bit');
+    textIn('slack:C1:', resets);
+    const web = limitCoversFailure('webchat:room-a:', now + 1000) as { content: { text: string } };
+    expect(web.content.text).toContain("I'll carry on once it resets");
   });
 
   it('covers failures inside the window: silent where told, the notice where not', () => {

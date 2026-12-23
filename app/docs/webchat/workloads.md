@@ -518,8 +518,10 @@ WEBCHAT_APP_PATHS=1
 WEBCHAT_PUBLIC_URL=https://chat.example.com
 ```
 
-Restart NanoClaw. The `apps` route is then on, and the default. It needs none
-of the app gateway in section 4.
+Restart NanoClaw. The `apps` route is then on. It needs none of the app gateway
+in section 4. It is the default for new apps even when another route is on; an
+app that is published already stays on its route. To put a new app elsewhere,
+ask for that route (`--route`).
 
 What it does:
 
@@ -528,8 +530,14 @@ What it does:
   and there is no switch to turn the sandbox off.
 - An app never sees NanoClaw's sign-in. A person gets a token for one app,
   good for 45 minutes idle and 8 hours at most; signing out ends it.
-- The app's cookies are kept on the server. Browser storage lasts only as long
-  as the page.
+- The app's cookies are kept on the server, in memory. Browser storage lasts only as long
+  as the page: a reload empties it.
+- HTML pages and style sheets are rewritten on the way, so one over 1 MB is
+  refused.
+- An app can check who is calling: the key for `X-NanoClaw-Identity` is at
+  `/apps/<name>/.nanoclaw/jwks.json`.
+- Behind a trusted proxy, a Basic password is not passed to the app: it may be
+  the proxy's own.
 
 What changes for NanoClaw itself while it is on:
 
@@ -545,7 +553,8 @@ What changes for NanoClaw itself while it is on:
 Behind Azure App Service sign-in, either exclude `/apps/*` there, or keep it
 signed in with `WEBCHAT_APP_PATHS_EDGE_COOKIES=1` (Chrome and Edge 135 or
 later). `WEBCHAT_APP_PATHS_RELAY=1` also lets apps save through that sign-in;
-it is experimental.
+it is experimental. `WEBCHAT_APP_PATHS_LOG=1` logs one line per request, never
+the token.
 
 ## 9. In webchat
 
@@ -765,6 +774,14 @@ file, so these win. Only services that declare egress get them.
   `198.18.0.0/15`, Docker's `172.16.0.0/12`, loopback, link-local
   `169.254.0.0/16` (cloud metadata), the tailnet's `100.64.0.0/10`, or the
   publishing edge subnet.
+
+**A service on this host** is the one exception. The stack lists its literal
+address and port, the agent has it on its Network list, and the operator lists
+it in `.env` (comma-separated):
+
+```bash
+NANOCLAW_WORKLOAD_HOST_SERVICES=192.0.2.5:11434
+```
 
 **Who decides.** The list is part of each service's line on the approval
 card ("may call …"), so adding or removing a host needs a new card from the

@@ -21,7 +21,6 @@ import {
   displayContent,
   dropHeld,
   groupStore,
-  forgetNestedInstructionLists,
   ingestRuntimeProposals,
   prefetchNestedInstructions,
   readJson,
@@ -140,14 +139,14 @@ function noticeText(change: InstructionChange): string {
 export async function guardStandingInstructions(group: AgentGroup, session: Session): Promise<void> {
   pruneRejected(group.id);
   // A big project is searched for nested instruction files without holding the host (store.ts).
-  await prefetchNestedInstructions(group);
+  const forgetLists = await prefetchNestedInstructions(group);
   // Edits the agent-runner already reverted between turns, then the files as they are now.
   const proposals = ingestRuntimeProposals(group);
   let current: ReturnType<typeof checkInstructionFiles>;
   try {
     current = checkInstructionFiles(group, session.id);
   } finally {
-    forgetNestedInstructionLists();
+    forgetLists();
   }
   const changes = [
     ...proposals,

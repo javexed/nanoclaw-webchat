@@ -407,7 +407,9 @@ registerResource({
         }
         const g = groupOf(args, ctx);
         // The route first: with it off there is nothing to card, and the agent hears how to deploy only.
-        const route = pub ? await pickRoute(pub.route).catch((err: unknown) => Promise.reject(deployOnly(err))) : null;
+        const route = pub
+          ? await pickRoute(pub.route, pub.app || name).catch((err: unknown) => Promise.reject(deployOnly(err)))
+          : null;
         const c = await checkWorkload(g, name, str(args.file, 'file'), null, pullOf(args));
         // Nothing here needs an owner: redeploy now and answer with the result,
         // with no card. redeploy runs its own checks again (shape, size, builds),
@@ -478,7 +480,7 @@ registerResource({
           // Planned again BEFORE the deploy: a route switched off, a name taken or a new address since the card
           // refuses the whole of it, and nothing runs.
           const existing = await findWorkload(g, name);
-          await planAccess(await pickRoute(pub.route), name, existing?.id ?? null, pub);
+          await planAccess(await pickRoute(pub.route, pub.app || name), name, existing?.id ?? null, pub);
         }
         const w = await upWorkload(
           g,
