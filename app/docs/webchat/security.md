@@ -160,7 +160,23 @@ variables.
 Distinct from egress, and easy to confuse with it: egress is what an agent can
 **reach**; this is which vault secrets it **receives**.
 
-Every OneCLI agent has a `secretMode`:
+**From OneCLI 1.44 there is one behaviour and nothing to set:** an agent receives
+exactly the secrets granted to it. The rest of this section is about 1.43 and
+older. On 1.44 and newer:
+
+- the Admin toggle is not shown, and no agent can be un-isolated;
+- a new agent starts with nothing, so at its first spawn it is given the secrets
+  for all agents and its model credential. A workspace default connected in Admin
+  is written to `data/onecli/provider-credentials.json`, the list the gateway
+  provider grants from;
+- a member's own identity is never given the workspace's model credential beside
+  their own.
+
+NanoClaw asks the gateway which of the two it is, so upgrading or rolling back
+OneCLI needs no change here. `onecli-admin.live.test.ts` checks both against a
+real gateway.
+
+On 1.43 and older, every OneCLI agent has a `secretMode`:
 
 | Mode | Meaning |
 | --- | --- |
@@ -178,6 +194,12 @@ credential first and **refuses** if there is none (`No model credential to pin �
 connect a workspace default first, or isolation would 401`). Already-isolated
 groups return early with no vault writes, and a vault failure logs a warning
 rather than blocking the spawn.
+
+**A new agent is not empty there.** OneCLI assigns it the oldest Claude secret in
+the vault, which can be one member's own key. Isolating an agent therefore never
+keeps a member's credential, and an agent that already holds one is moved to the
+workspace's at its next spawn (`Removed a person's own credential from a shared
+agent` in the log).
 
 Set it in **Admin → Access & credentials → Credential isolation**, which is read per
 spawn — flipping it takes effect as agents next start, with no restart. The
@@ -199,13 +221,13 @@ it). With isolation on, a single agent can't be switched back to `all`.
 set the env var would lose it the first time the settings row was written for
 any other reason.
 
-Two agents must stay in `all` mode and are out of scope by construction — the
-hook only ever receives an `agentGroupId`:
+Two identities are out of the hook's scope, which only ever receives an
+`agentGroupId`:
 
 - `default` — the fallback identity.
-- `webchat-drafter` — not a per-group agent, so nothing assigns it a secret;
-  `selective` would leave it with none. An orphan scan keyed on "identifier not
-  in `agent_groups`" WILL flag it. It is live. Do not delete it.
+- `webchat-drafter` — assigned the workspace's Claude credential, and only that,
+  each time it is used. An orphan scan keyed on "identifier not in
+  `agent_groups`" WILL flag it. It is live. Do not delete it.
 
 **Operational consequence.** On an isolated fleet a NEW vault secret reaches
 nobody until it is assigned. The symptom of forgetting is a `401` from an API

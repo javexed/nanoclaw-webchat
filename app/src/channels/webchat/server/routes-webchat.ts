@@ -21,7 +21,8 @@ import {
   toRetention,
 } from '../audit-retention.js';
 import { configureSyslog, getSyslogStatus, parseSyslogTarget } from '../audit-syslog.js';
-import { fleetIsolationEnabled } from '../../../modules/fleet-isolation/index.js';
+import { fleetIsolationEnabled, isolationBuiltIn } from '../../../modules/fleet-isolation/index.js';
+import { NO_ALL_MODE } from '../../../modules/user-credentials/onecli-admin.js';
 import {
   getAuditSyslogTarget,
   setAuditRetentionRaw,
@@ -137,6 +138,8 @@ export async function rWebchatFeatures(ctx: RouteCtx, _m: RegExpMatchArray): Pro
       marketplaceEnabled: !(await getMarketplaceDisabled()),
       credentialIsolation: await getCredentialIsolation(),
       credentialIsolationEffective: await fleetIsolationEnabled(),
+      // The gateway has no other mode: nothing to choose, so the UI shows no toggle.
+      credentialIsolationFixed: await isolationBuiltIn(),
       canEdit,
     });
   }
@@ -148,6 +151,7 @@ export async function rWebchatFeatures(ctx: RouteCtx, _m: RegExpMatchArray): Pro
     // null clears the override and returns the install to whatever .env says.
     if (body.credentialIsolation !== null && typeof body.credentialIsolation !== 'boolean')
       return json(res, 400, { error: 'credentialIsolation must be a boolean or null' });
+    if (body.credentialIsolation === false && (await isolationBuiltIn())) return json(res, 409, { error: NO_ALL_MODE });
     await setCredentialIsolation(body.credentialIsolation as boolean | null);
     // Takes effect on each group's NEXT spawn — the hook reads it per spawn, so
     // there is nothing to restart.

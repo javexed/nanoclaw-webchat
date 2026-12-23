@@ -101,3 +101,15 @@ export function memberThreadFromKey(key: string | null | undefined): string | nu
 export function isUserCredsAgentIdentifier(identifier: string | null | undefined): boolean {
   return typeof identifier === 'string' && identifier.startsWith(ID_PREFIX);
 }
+
+/** Providers a member's identity is given its model credential for here (their own, or the workspace's). */
+const MEMBER_PROVIDERS = new Set(['claude', 'codex', 'grok']);
+
+/**
+ * Is this a member's identity, on a provider whose model credential it already
+ * holds? Then the gateway must not add the install's: the identity would hold
+ * two for one host, and a member's turns could run on the workspace's.
+ */
+export function bringsOwnModelCredential(identifier: string, provider: string | undefined): boolean {
+  return !!provider && MEMBER_PROVIDERS.has(provider) && isUserCredsAgentIdentifier(identifier);
+}

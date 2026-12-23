@@ -49,6 +49,8 @@ import {
   listGroupMemberEnrollments,
   getUserCredential,
   getUserCredsCredential,
+  listAllTrackedSecretIds,
+  listPersonalSecretIds,
   setUserCredsStatus,
 } from '../user-credentials/db.js';
 import { WORKSPACE_DEFAULT_USER_ID, userCredsAgentIdentifier, userSlug } from '../user-credentials/identity.js';
@@ -57,6 +59,7 @@ import {
   TOOL_SECRET_NAME_PREFIX,
   type GenericSecretSpec,
   type OnecliAdmin,
+  type SecretRow,
 } from '../user-credentials/onecli-admin.js';
 import { listDeployKeys } from '../deploy-keys/keys.js';
 import { syncCredentialNote } from './memory-note.js';
@@ -287,11 +290,43 @@ async function reconcileGroupAgent(admin: OnecliAdmin, agentGroupId: string): Pr
   const assigned = await admin.listAgentSecretIds(agentId);
   const byId = new Map((await admin.listAllSecrets()).map((x) => [x.id, x]));
   const { managed } = await assignedSourceIds(admin, agentGroupId);
+  const personal = await listPersonalSecretIds();
   const keep = assigned.filter((id) => {
     const x = byId.get(id);
-    return x !== undefined && !isToolSecret(x) && !managed.has(id);
+    return x !== undefined && !isToolSecret(x) && !managed.has(id) && !personal.has(id);
   });
+  // One person's key in the place of the workspace's: put the workspace's there.
+  if (assigned.some((id) => personal.has(id))) {
+    const wantType = await providerSecretType(agentGroupId);
+    if (!keep.some((id) => byId.get(id)!.type === wantType)) {
+      const model = await workspaceModelCredential(agentGroupId, [...byId.values()]);
+      if (model) keep.push(model);
+    }
+    log.warn("Removed a person's own credential from a shared agent", { agentGroupId });
+  }
   await admin.setSecrets(agentId, Array.from(new Set([...keep, ...(await groupToolSecretIds(admin, agentGroupId))])));
+}
+
+/** The model credential a group's shared sessions run on: the workspace default, else one setup stored. Never a person's. */
+async function workspaceModelCredential(agentGroupId: string, all: SecretRow[]): Promise<string | null> {
+  const type = await providerSecretType(agentGroupId);
+  const row = await getUserCredential(WORKSPACE_DEFAULT_USER_ID, type === 'openai' ? 'codex' : 'claude');
+  if (row?.status === 'active' && row.secret_id) return row.secret_id;
+  const tracked = new Set(await listAllTrackedSecretIds());
+  return all.find((s) => s.type === type && !tracked.has(s.id))?.id ?? null;
+}
+
+/**
+ * Repair an agent that already holds a person's own model credential (handed
+ * out by OneCLI when the agent was created). True when it did.
+ */
+export async function dropPersonalCredentials(admin: OnecliAdmin, agentGroupId: string): Promise<boolean> {
+  const personal = await listPersonalSecretIds();
+  if (!personal.size) return false;
+  const agentId = await admin.findAgentId(agentGroupId);
+  if (!agentId || !(await admin.listAgentSecretIds(agentId)).some((id) => personal.has(id))) return false;
+  await reconcileGroupAgent(admin, agentGroupId);
+  return true;
 }
 
 /** The tool secrets a group's own agent should hold: its own, then workspace ones for other hosts. */
@@ -301,6 +336,15 @@ async function groupToolSecretIds(admin: OnecliAdmin, agentGroupId: string): Pro
   for (const sec of await listToolSecrets(admin, WORKSPACE))
     if (!byHost.has(sec.hostPattern)) byHost.set(sec.hostPattern, sec.id);
   return [...byHost.values(), ...(await assignedSourceIds(admin, agentGroupId)).wanted];
+}
+
+/**
+ * Give a group's own agent the secrets it should hold. For a gateway with
+ * grants, where a new agent holds nothing: the workspace's secrets were given
+ * to the agents that existed when they were saved.
+ */
+export function assignGroupAgent(admin: OnecliAdmin, agentGroupId: string): Promise<void> {
+  return reconcileGroupAgent(admin, agentGroupId);
 }
 
 /** Re-apply every agent's assignment: after a registered source's secret was added or removed. */
@@ -350,18 +394,15 @@ export async function isolateGroup(admin: OnecliAdmin, agentGroupId: string): Pr
 
   // Source-managed ids are re-added below only if the group should hold them.
   const { managed } = await assignedSourceIds(admin, agentGroupId);
-  const assigned = (await admin.listAgentSecretIds(agentId)).filter((id) => !managed.has(id));
+  const personal = await listPersonalSecretIds();
+  const assigned = (await admin.listAgentSecretIds(agentId)).filter((id) => !managed.has(id) && !personal.has(id));
   const wantType = await providerSecretType(agentGroupId);
   const all = await admin.listAllSecrets();
   const typeById = await new Map(all.map((s) => [s.id, s.type]));
   // Prefer a provider secret already assigned; otherwise the workspace default,
   // which is what an `all`-mode agent has been implicitly using all along.
-  let modelCred = assigned.find((id) => typeById.get(id) === wantType) ?? null;
-  if (!modelCred) {
-    const provider = wantType === 'openai' ? 'codex' : 'claude';
-    const row = await getUserCredential(WORKSPACE_DEFAULT_USER_ID, provider);
-    modelCred = row?.status === 'active' ? row.secret_id : null;
-  }
+  const modelCred =
+    assigned.find((id) => typeById.get(id) === wantType) ?? (await workspaceModelCredential(agentGroupId, all));
   if (!modelCred)
     throw new Error('No model credential to pin — connect a workspace default first, or isolation would 401');
 

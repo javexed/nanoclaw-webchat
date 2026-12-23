@@ -11,6 +11,7 @@ import {
   listToolSecrets,
   createToolSecret,
   deleteToolSecret,
+  dropPersonalCredentials,
   groupsWithPersonalSecrets,
   updateToolSecret,
   basicAuthValue,
@@ -42,6 +43,9 @@ function fakeAdmin(opts: { failSetSecrets?: boolean } = {}) {
   let n = 0;
   const byUuid = (uuid: string) => [...agents.values()].find((a) => a.uuid === uuid);
   const admin: OnecliAdmin = {
+    async usesGrants() {
+      return false;
+    },
     async findAgentId(identifier) {
       return agents.get(identifier)?.uuid ?? null;
     },
@@ -971,5 +975,43 @@ describe('a source holding a different key per agent (a keyed model server)', ()
     expect(injectedFor('ag-1', 'server-b')).toEqual([]);
     expect(injectedFor('ag-2', 'server-b')).toEqual([keyOf.get('ag-2')]);
     expect(injectedFor('ag-2', 'server-a')).toEqual([]);
+  });
+});
+
+describe("one person's own model credential on a shared agent", () => {
+  // OneCLI 1.43 and older give a new agent the oldest Claude key in the vault.
+  async function newAgentGivenAlicesKey() {
+    const f = fakeAdmin();
+    const alice = await f.admin.createAnthropicSecret('UserCreds alice', 'a');
+    await upsertUserCredential('webchat:alice', 'claude', alice, 'oauth_token');
+    const ws = await f.admin.createAnthropicSecret('UserCreds workspace-default', 'w');
+    await upsertUserCredential('workspace-default', 'claude', ws, 'oauth_token');
+    await getDb().run(`INSERT INTO agent_groups (id,name,folder,created_at) VALUES (?,?,?,?)`, 'ag-1', 'a', 'a', '');
+    const uuid = await f.admin.ensureAgent('a', 'ag-1');
+    await f.admin.setSecrets(uuid, [alice]);
+    return { ...f, uuid, alice, ws };
+  }
+
+  it('isolates a new agent onto the workspace credential, not the one OneCLI handed it', async () => {
+    const { admin, injectedFor, ws } = await newAgentGivenAlicesKey();
+    await isolateGroup(admin, 'ag-1');
+    expect(injectedFor('ag-1', 'api.anthropic.com')).toEqual([ws]);
+  });
+
+  it('repairs an agent isolated with it before, once', async () => {
+    const { admin, injectedFor, uuid, ws } = await newAgentGivenAlicesKey();
+    await admin.setSecretMode(uuid, 'selective');
+    expect(await dropPersonalCredentials(admin, 'ag-1')).toBe(true);
+    expect(injectedFor('ag-1', 'api.anthropic.com')).toEqual([ws]);
+    expect(await dropPersonalCredentials(admin, 'ag-1')).toBe(false);
+  });
+
+  it('falls back to the credential setup stored when no default is connected', async () => {
+    const { admin, injectedFor } = await newAgentGivenAlicesKey();
+    await getDb().run(`DELETE FROM user_credentials WHERE user_id = 'workspace-default'`);
+    // Now untracked, as a credential stored by setup is.
+    const setup = (await admin.listAllSecrets()).find((s) => s.name === 'UserCreds workspace-default')!.id;
+    await isolateGroup(admin, 'ag-1');
+    expect(injectedFor('ag-1', 'api.anthropic.com')).toEqual([setup]);
   });
 });

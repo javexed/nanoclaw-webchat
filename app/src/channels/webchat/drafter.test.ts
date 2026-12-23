@@ -183,16 +183,12 @@ describe('draftAgent — error mapping', () => {
     expect(String(err.message)).toContain('429');
   });
 
-  it('maps OneCLI 401 to a 503 with the secret-mode hint', async () => {
+  it('maps OneCLI 401 to a 503 that says what to check', async () => {
     fetchMock.mockResolvedValueOnce(new Response('', { status: 401 }));
     const { draftAgent } = await importDrafter();
     const err = await draftAgent('hi').catch((e) => e);
     expect(err.status).toBe(503);
-    // Assert the ACTIONABLE parts, not a phrase: the required mode and the
-    // command that fixes it. The previous assertion pinned wording that turned
-    // out to be a wrong diagnosis, so it survived being corrected elsewhere.
-    expect(String(err.message)).toContain('all` secret mode');
-    expect(String(err.message)).toContain('set-secret-mode');
+    expect(String(err.message)).toContain('workspace Claude credential');
   });
 
   it('rejects oversized upstream responses before JSON.parse', async () => {
@@ -256,5 +252,39 @@ describe('draftAgent — env override', () => {
     await draftAgent('hello');
     const callBody = JSON.parse(fetchMock.mock.calls[0][1]?.body as string);
     expect(callBody.model).toBe('claude-sonnet-4-6');
+  });
+});
+
+describe('assignDrafterCredential', () => {
+  const db = '../../modules/user-credentials/db.js';
+  async function granted(ws: { status: string; secret_id: string } | null, tracked: string[]) {
+    vi.doMock(db, () => ({ getUserCredential: async () => ws, listAllTrackedSecretIds: async () => tracked }));
+    const setSecrets = vi.fn(async () => undefined);
+    const { assignDrafterCredential } = await importDrafter();
+    await assignDrafterCredential({
+      findAgentId: async () => 'd1',
+      listAllSecrets: async () => [
+        { id: 'alice', type: 'anthropic' },
+        { id: 'setup', type: 'anthropic' },
+        { id: 'ws', type: 'anthropic' },
+        { id: 'pat', type: 'generic' },
+      ],
+      setSecrets,
+      setSecretMode: async () => undefined,
+    } as never);
+    vi.doUnmock(db);
+    return setSecrets.mock.calls[0] as unknown;
+  }
+
+  it('gives it the workspace default alone', async () => {
+    expect(await granted({ status: 'active', secret_id: 'ws' }, ['alice', 'ws'])).toEqual(['d1', ['ws']]);
+  });
+
+  it("uses what setup stored when no default is connected, never a member's own", async () => {
+    expect(await granted(null, ['alice', 'ws'])).toEqual(['d1', ['setup']]);
+  });
+
+  it("does nothing rather than use a member's key when that is all there is", async () => {
+    expect(await granted(null, ['alice', 'setup', 'ws'])).toBeUndefined();
   });
 });

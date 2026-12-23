@@ -23897,8 +23897,8 @@ async function renderSelfTest() {
 function renderCredentialIsolation(feats) {
 	const box = $("#settings-credential-isolation");
 	if (!box) return;
-	box.hidden = !feats.canEdit;
-	if (!feats.canEdit) return;
+	box.hidden = !feats.canEdit || feats.credentialIsolationFixed === true;
+	if (box.hidden) return;
 	const toggle = $("#credential-isolation-toggle");
 	toggle.checked = feats.credentialIsolationEffective === true;
 	const envNote = $("#credential-isolation-env");

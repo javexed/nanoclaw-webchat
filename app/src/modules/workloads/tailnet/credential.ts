@@ -24,7 +24,7 @@ export const SECRET_SPEC = {
   valueFormat: 'Basic {value}',
 } as const;
 
-/** Host-side identities that run in `all` mode on purpose (drafter.ts). */
+/** Leaves `all` mode by itself, the next time it is used (drafter.ts). */
 const HOST_ALL_MODE = new Set(['webchat-drafter']);
 
 export const isTailnetSecret = (s: SecretRow): boolean =>

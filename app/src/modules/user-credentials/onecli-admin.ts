@@ -7,8 +7,16 @@
  * JSON shapes confirmed against onecli 1.2.x:
  *   agents list   → { data: [{ id, identifier, secretMode, ... }] }
  *   secrets list  → { data: [{ id, type, hostPattern, ... }] }
- *   agents secrets --id → { data: [{ id, type, hostPattern, ... }] }
+ *   agents secrets --id → { data: ["<secret id>", ...] }
  *   secrets create / agents create → the created row (id) under data
+ *
+ * WHICH SECRETS AN AGENT HOLDS is stored two ways. OneCLI 1.43 and older keep a
+ * list per agent plus a mode (`selective`, or `all`: every secret whose host
+ * matches). From 1.44 an agent holds exactly the secrets granted to it, there
+ * is no `all`, and the old commands answer "Gone". Both are supported: the
+ * grants route is asked first, and a gateway that does not know it gets the old
+ * commands. Grants go over HTTP, as in the gateway provider, so they do not
+ * depend on the version of the CLI on the host.
  *
  * SECRET VALUES stay out of argv (which any local user can read in the
  * process list) wherever possible: a value goes in a 0600 temp file and
@@ -22,6 +30,7 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { UserCredsCredType } from './db.js';
+import { onecliSettings } from '../../onecli-settings.js';
 import { writeFileSync, rmSync } from 'fs';
 import { tmpdir, homedir } from 'os';
 import { join, delimiter } from 'path';
@@ -184,6 +193,53 @@ async function onecli(args: string[]): Promise<unknown> {
   }
 }
 
+/** One call to the gateway's agents API, addressed and authorised as the gateway provider does it. */
+async function agentsApi(path: string, method: 'GET' | 'PUT' | 'DELETE' = 'GET'): Promise<Response> {
+  if (process.env.VITEST && !allowedInTests)
+    throw new Error(`onecli-admin: no real vault calls under the test runner (${method} /v1/agents)`);
+  const { url, apiKey } = onecliSettings();
+  const base = (url || 'https://api.onecli.sh').replace(/\/+$/, '');
+  const projectId = process.env.ONECLI_PROJECT_ID;
+  return fetch(`${base}/v1/agents/${path}`, {
+    method,
+    headers: {
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+      ...(projectId ? { 'X-Project-Id': projectId } : {}),
+    },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+}
+
+/** A gateway without grants does not know the route; any other 404 ("Agent not found.") is a real answer. */
+async function isUnknownRoute(res: Response): Promise<boolean> {
+  if (res.status !== 404) return false;
+  const { error } = ((await res
+    .clone()
+    .json()
+    .catch(() => null)) ?? {}) as { error?: { type?: unknown; message?: unknown } };
+  return (
+    error?.type === 'invalid_request_error' ||
+    (typeof error?.message === 'string' && error.message.startsWith('Unrecognized request URL'))
+  );
+}
+
+/** The secret ids granted to an agent, or null on a gateway without grants (1.43 and older). */
+async function grantedSecretIds(agentId: string): Promise<string[] | null> {
+  const res = await agentsApi(`${encodeURIComponent(agentId)}/grants`);
+  if (await isUnknownRoute(res)) return null;
+  if (!res.ok) throw new Error(`onecli: reading an agent's grants returned ${res.status}`);
+  const { secrets } = (await res.json()) as { secrets?: unknown };
+  if (!Array.isArray(secrets)) throw new Error("onecli: an agent's grants came back without a secrets list");
+  return secrets.map((g) => (g as { secretId?: unknown }).secretId).filter((x): x is string => typeof x === 'string');
+}
+
+const NO_AGENT = '00000000-0000-0000-0000-000000000000';
+const GRANTS_CHECK_MS = 60_000;
+let grantsKnown: { value: boolean; until: number } | null = null;
+export function __resetGrantsProbeForTest(): void {
+  grantsKnown = null;
+}
+
 function dataArray(r: unknown): Record<string, unknown>[] {
   const d = (r as { data?: unknown })?.data;
   if (Array.isArray(d)) return d as Record<string, unknown>[];
@@ -242,6 +298,12 @@ export interface AgentRow {
 }
 
 export interface OnecliAdmin {
+  /**
+   * Does this gateway give an agent only what is granted to it (OneCLI 1.44 and
+   * newer)? Then every agent is private, `all` mode does not exist, and nothing
+   * reaches a new agent until it is assigned.
+   */
+  usesGrants(): Promise<boolean>;
   /** OneCLI internal agent id (uuid) for a given identifier, or null. */
   findAgentId(identifier: string): Promise<string | null>;
   /** Every agent (uuid + identifier + secretMode) — used to find agents pinned
@@ -284,6 +346,7 @@ export interface OnecliAdmin {
   /** Narrow (or change) the request paths a secret is injected on. */
   updateSecretPathPattern(secretId: string, pathPattern: string): Promise<void>;
   deleteAgent(agentId: string): Promise<void>;
+  /** No effect for `selective` on a gateway with grants, where it is the only mode; `all` throws there. */
   setSecretMode(agentId: string, mode: 'selective' | 'all'): Promise<void>;
   /**
    * An agent's current secret mode. Load-bearing for credential scoping: in
@@ -291,10 +354,11 @@ export interface OnecliAdmin {
    * matches, so assignment does not scope anything — only `selective` does.
    */
   getSecretMode(agentId: string): Promise<'all' | 'selective' | null>;
-  /** Secret IDs assigned to an agent. `agents secrets --id` returns bare id strings. */
+  /** Secret IDs assigned (or, from OneCLI 1.44, granted) to an agent. */
   listAgentSecretIds(agentId: string): Promise<string[]>;
   /** All vault secrets (id + type) — used to classify an agent's assigned ids. */
   listAllSecrets(): Promise<SecretRow[]>;
+  /** Make these the only secrets the agent holds. */
   setSecrets(agentId: string, secretIds: string[]): Promise<void>;
 }
 
@@ -302,7 +366,22 @@ export interface OnecliAdmin {
 // reconcile silently skip agents.
 const AGENTS_LIST = ['agents', 'list', '--max', LIST_MAX];
 
+/** Thrown for `all` mode on a gateway without it; safe to show. */
+export const NO_ALL_MODE = 'This OneCLI version keeps every agent private';
+
 export const realOnecliAdmin: OnecliAdmin = {
+  async usesGrants() {
+    // Re-asked every minute, not once: the gateway can be upgraded (or rolled
+    // back) under a running host. No agent has this id, so only the route's
+    // existence is learned.
+    if (grantsKnown && grantsKnown.until > Date.now()) return grantsKnown.value;
+    if (onecliSettings().gateway !== 'onecli') return false;
+    const res = await agentsApi(`${NO_AGENT}/grants`);
+    const value = !(await isUnknownRoute(res));
+    if (value && !res.ok && res.status !== 404) throw new Error(`onecli: the grants check returned ${res.status}`);
+    grantsKnown = { value, until: Date.now() + GRANTS_CHECK_MS };
+    return value;
+  },
   async findAgentId(identifier) {
     const rows = dataArray(await onecli(AGENTS_LIST));
     return (rows.find((a) => a.identifier === identifier)?.id as string | undefined) ?? null;
@@ -389,9 +468,15 @@ export const realOnecliAdmin: OnecliAdmin = {
     return mode === 'all' || mode === 'selective' ? mode : null;
   },
   async setSecretMode(agentId, mode) {
+    if (await this.usesGrants()) {
+      if (mode === 'all') throw new Error(NO_ALL_MODE);
+      return;
+    }
     await onecli(['agents', 'set-secret-mode', '--id', agentId, '--mode', mode]);
   },
   async listAgentSecretIds(agentId) {
+    const granted = await grantedSecretIds(agentId);
+    if (granted) return granted;
     const d = (await onecli(['agents', 'secrets', '--id', agentId])) as { data?: unknown };
     return Array.isArray(d.data) ? d.data.filter((x): x is string => typeof x === 'string') : [];
   },
@@ -425,6 +510,20 @@ export const realOnecliAdmin: OnecliAdmin = {
     });
   },
   async setSecrets(agentId, secretIds) {
+    const granted = await grantedSecretIds(agentId);
+    if (granted) {
+      // Only the difference, and what is new first: the agent is never without
+      // a credential it holds before and after.
+      const change = async (method: 'PUT' | 'DELETE', id: string): Promise<void> => {
+        const res = await agentsApi(`${encodeURIComponent(agentId)}/grants/secrets/${encodeURIComponent(id)}`, method);
+        // Already gone (its secret was deleted meanwhile) is what a removal wants.
+        if (!res.ok && !(method === 'DELETE' && res.status === 404))
+          throw new Error(`onecli: ${method === 'PUT' ? 'granting' : 'removing'} a secret returned ${res.status}`);
+      };
+      for (const id of new Set(secretIds)) if (!granted.includes(id)) await change('PUT', id);
+      for (const id of granted) if (!secretIds.includes(id)) await change('DELETE', id);
+      return;
+    }
     await onecli(['agents', 'set-secrets', '--id', agentId, '--secret-ids', secretIds.join(',')]);
   },
 };
