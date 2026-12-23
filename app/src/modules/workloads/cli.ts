@@ -73,6 +73,7 @@ import { dayText } from './notify.js';
 import { isRouteKind, ROUTE_KIND_WORDS } from './gateway/publishing.js';
 import { CARRIED_CAPS } from './carried-caps.js';
 import { describeShape, decodeApproved } from './shape.js';
+import { holdsRoom } from './room.js';
 import { deleteSecret, hasSecrets, maskSecrets, secretNames, secretValues, setSecret } from './secrets.js';
 import { sleepAfterH } from './sleep.js';
 import {
@@ -293,15 +294,18 @@ registerResource({
     },
     quota: {
       access: 'open',
-      description: 'Your memory, CPU and disk quota across all your workloads, and what is left.',
+      description: 'Your memory, CPU and disk quota, and what is left. Stopped stacks hold no memory or CPU.',
       args: [GROUP],
       handler: async (args, ctx) => {
         const g = groupOf(args, ctx);
         const q = await quotaFor(g);
-        const used = (await listWorkloads({ agentGroupId: g })).reduce(
-          (a, w) => ({ memoryMb: a.memoryMb + w.approvedMemoryMb, cpus: a.cpus + w.approvedCpus }),
-          { memoryMb: 0, cpus: 0 },
-        );
+        // What holds a share (room.ts): running, deploying or asleep; a stopped stack holds nothing.
+        const used = (await listWorkloads({ agentGroupId: g }))
+          .filter(holdsRoom)
+          .reduce((a, w) => ({ memoryMb: a.memoryMb + w.approvedMemoryMb, cpus: a.cpus + w.approvedCpus }), {
+            memoryMb: 0,
+            cpus: 0,
+          });
         const disk = diskUsed(g);
         return {
           quota: q,

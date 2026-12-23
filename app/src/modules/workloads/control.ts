@@ -58,6 +58,7 @@ import {
 import { requireWorkloads } from './preflight.js';
 import { confinedBuildsOn } from './settings.js';
 import { deleteAllSecrets, hasSecrets } from './secrets.js';
+import { holders, noRoom, withRoomToRun } from './room.js';
 import { registerDeployBusy, wakeWorkload } from './sleep.js';
 import { translateCompose } from './translate.js';
 import {
@@ -178,7 +179,9 @@ export async function checkWorkload(
   const existing = await findWorkload(agentGroupId, name);
   const quota = await quotaFor(agentGroupId);
   assertDiskRoom(agentGroupId, quota.diskGb);
-  const others = (await listWorkloads({ agentGroupId })).filter((w) => w.id !== existing?.id);
+  // What holds a share now (room.ts): running, deploying or asleep stacks; a stopped one holds nothing.
+  const holding = await holders({ agentGroupId, name });
+  const others = holding.filter((w) => w.agentGroupId === agentGroupId);
   const usedMem = others.reduce((a, w) => a + w.approvedMemoryMb, 0);
   const usedCpu = others.reduce((a, w) => a + w.approvedCpus, 0);
   // A project's own Compose file: the safe parts translated first (translate.ts); paths are workspace-relative after.
@@ -208,13 +211,10 @@ export async function checkWorkload(
   if (placement.node === LOCAL_NODE) {
     const slice = await sliceStatus();
     if (!slice.ok) throw new Error(slice.reason);
-    // The node's ceiling across every agent.
-    const all = (await listWorkloads()).filter((w) => w.id !== existing?.id && w.node === LOCAL_NODE);
-    const nodeMem = all.reduce((a, w) => a + w.approvedMemoryMb, 0) + r.stack.total.memoryMb;
-    if (nodeMem > slice.memoryMaxMb)
-      throw new Error(
-        `this host's workload memory (${slice.memoryMaxMb} MB) would be exceeded (${nodeMem} MB); ask an owner`,
-      );
+    // The node's ceiling across every agent; checked again, under a lock, when it starts (room.ts).
+    const here = holding.filter((w) => w.node === LOCAL_NODE);
+    const free = slice.memoryMaxMb - here.reduce((a, w) => a + w.approvedMemoryMb, 0);
+    if (r.stack.total.memoryMb > free) throw new Error(noRoom(name, free, r.stack.total.memoryMb, 'host'));
   } else if (existing) {
     const m = await getMember(existing.node);
     const refused = m ? isolationRefusal(m) : null;
@@ -401,6 +401,12 @@ export interface DeployOpts extends PullOpts {
 }
 
 async function deploy(w: Workload, agentGroupId: string, opts: DeployOpts = {}): Promise<Workload> {
+  // One that will run needs room now (room.ts); refused before anything changes.
+  if (opts.start !== false) return withRoomToRun(w, () => deployHeld(w, agentGroupId, opts));
+  return deployHeld(w, agentGroupId, opts);
+}
+
+async function deployHeld(w: Workload, agentGroupId: string, opts: DeployOpts): Promise<Workload> {
   inFlight.add(w.id);
   try {
     return await deployOnce(w, agentGroupId, opts);
@@ -584,27 +590,37 @@ async function upWorkloadNow(
     throw new Error(
       `${file}, its images or its Dockerfiles changed after the approval: run \`ncl workloads up\` again for a new card`,
     );
-  const w = existing
-    ? await updateWorkload(existing.id, {
-        composeText: text,
-        stack,
-        carriedCaps: stillCarried(existing.carriedCaps, existing.stack.compose.services, stack.compose.services),
-        approvedMemoryMb: stack.total.memoryMb,
-        approvedCpus: stack.total.cpus,
-        approvedShape: encodeApproved(shape),
-      })
-    : await insertWorkload({
-        agentGroupId,
-        name,
-        composeText: text,
-        stack,
-        addresses: {},
-        expiresAt: Date.now() + DEFAULT_DAYS * 86_400_000,
-        createdBy,
-        approvedShape: encodeApproved(shape),
-      }).then((n) => updateWorkload(n.id, { node: placement.node, placementReason: placement.reason }));
-  if (!existing) log.info('Workload placed', { workloadId: w.id, node: placement.node, reason: placement.reason });
-  return deploy(w, agentGroupId, opts);
+  // Room for the size approved now, reserved before the row changes (room.ts); deploy() finds it held.
+  const sized = {
+    agentGroupId,
+    name,
+    node: placement.node,
+    approvedMemoryMb: stack.total.memoryMb,
+    approvedCpus: stack.total.cpus,
+  };
+  return withRoomToRun(sized, async () => {
+    const w = existing
+      ? await updateWorkload(existing.id, {
+          composeText: text,
+          stack,
+          carriedCaps: stillCarried(existing.carriedCaps, existing.stack.compose.services, stack.compose.services),
+          approvedMemoryMb: stack.total.memoryMb,
+          approvedCpus: stack.total.cpus,
+          approvedShape: encodeApproved(shape),
+        })
+      : await insertWorkload({
+          agentGroupId,
+          name,
+          composeText: text,
+          stack,
+          addresses: {},
+          expiresAt: Date.now() + DEFAULT_DAYS * 86_400_000,
+          createdBy,
+          approvedShape: encodeApproved(shape),
+        }).then((n) => updateWorkload(n.id, { node: placement.node, placementReason: placement.reason }));
+    if (!existing) log.info('Workload placed', { workloadId: w.id, node: placement.node, reason: placement.reason });
+    return deploy(w, agentGroupId, opts);
+  });
 }
 
 /** A change within the approved size and shape: no card. */
@@ -832,7 +848,11 @@ async function startWorkloadNow(agentGroupId: string, name: string): Promise<Wor
   // Asleep: its containers are there, so a start is enough (no rebuild).
   if (w.state === 'stopped' && w.asleepAt !== null) {
     await wakeWorkload(w.id);
-    return own(agentGroupId, name);
+    const after = await own(agentGroupId, name);
+    // Not woken (no room, or it failed): say why; it stays asleep, so a later visit tries again.
+    if (after.state !== 'running')
+      throw new Error((after.lastError ?? `${name} did not start`).replace(/^did not wake: /, ''));
+    return after;
   }
   requireWorkloads();
   assertDiskRoom(agentGroupId, (await quotaFor(agentGroupId)).diskGb);

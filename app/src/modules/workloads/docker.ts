@@ -98,7 +98,7 @@ export async function sliceStatus(): Promise<{ ok: true; memoryMaxMb: number } |
     if (props.LoadState !== 'loaded')
       return {
         ok: false,
-        reason: `the workload slice ${sliceName()} does not exist: run deploy/workloads-slice.sh --name ${sliceName()} --memory <size> as root`,
+        reason: `the workload slice ${sliceName()} does not exist: run deploy/workloads-slice.sh --name ${sliceName()} --memory 40% as root`,
       };
     const bytes = Number(props.MemoryMax);
     if (!Number.isFinite(bytes) || bytes <= 0)

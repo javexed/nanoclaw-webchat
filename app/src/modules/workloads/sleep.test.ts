@@ -15,6 +15,7 @@ const rows = vi.hoisted(() => ({
 }));
 vi.mock('./store.js', async (orig) => ({
   ...(await orig<typeof import('./store.js')>()),
+  quotaFor: async () => ({ memoryMb: 1 << 20, cpus: 1000, diskGb: 1000 }),
   listWorkloads: async () => [...rows.byId.values()],
   getWorkload: async (id: string) => rows.byId.get(id) ?? null,
   updateWorkload: async (id: string, patch: Partial<Workload>) => {
@@ -25,6 +26,7 @@ vi.mock('./store.js', async (orig) => ({
 }));
 vi.mock('./docker.js', async (orig) => ({
   ...(await orig<typeof import('./docker.js')>()),
+  sliceStatus: async () => ({ ok: true, memoryMaxMb: 1 << 20 }),
   compose: async (_w: Workload, args: string[]) => {
     rows.composeCalls.push(args);
     await new Promise((r) => setTimeout(r, 5));

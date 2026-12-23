@@ -175,7 +175,7 @@ function missingOnHost(p: PreflightResult, root: string, slice: string): HostSta
     });
   if (/slice/i.test(p.reason))
     return status('Slice missing', {
-      fix: `sudo bash ${script(root, 'workloads-slice.sh')} --name ${slice} --memory 8G`,
+      fix: `sudo bash ${script(root, 'workloads-slice.sh')} --name ${slice} --memory 40%`,
       detail,
     });
   if (/docker compose is not installed/i.test(p.reason))
