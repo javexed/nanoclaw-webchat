@@ -24,7 +24,9 @@
  *      add the agent's secrets), to the address the name resolved to, checked
  *      at that moment: never this host, loopback, link-local, the workload
  *      range, a Docker network, the publishing edge or the tailnet, and a
- *      private address only when the approved entry names it literally.
+ *      private address only when the approved entry names it literally (or,
+ *      for an approved name, when the list also names its resolved
+ *      address:port exactly).
  *
  * An Ollama server is refused on the general proxy (egress-filter.ts
  * ollamaPin). Here a service whose approved list names it may send it
@@ -301,6 +303,19 @@ export function namedLiterally(host: string, port: number, approved: string[]): 
   return approved.some((p) => p === `${h}:${port}` || (p === h && (port === 443 || port === 80)));
 }
 
+/**
+ * Whether a NAME the approved list allows resolved to a private address that
+ * the same approved list also names exactly as address:port (an Azure private
+ * endpoint, say: the name for TLS, its address for the check). Only the exact
+ * resolved address and port count; a bare address, a wildcard or another port
+ * never does. The ranges workloadAddressAllowed always refuses (this host,
+ * Docker, the tailnet, link-local and metadata) stay refused. Pure.
+ */
+export function resolvedAddressListed(host: string, address: string, port: number, approved: string[]): boolean {
+  if (net.isIP(host) !== 0 || !net.isIPv4(address)) return false;
+  return approved.includes(`${address}:${port}`);
+}
+
 // ── Ollama servers, from the model registry ───────────────────────────────────
 
 const OLLAMA_REGISTRY_TTL_MS = 60_000;
@@ -497,7 +512,8 @@ export async function serveWorkloadEgressClient(
     return refuse(`${req.host} could not be resolved`, { status: '502 Bad Gateway', record: false });
   }
   // The address checked is the one dialled: a second lookup cannot move it.
-  if (!workloadAddressAllowed(address, literal, await (deps.forbidden ?? dockerSubnets)()))
+  const listed = literal || resolvedAddressListed(req.host, address, req.port, caller.approved);
+  if (!workloadAddressAllowed(address, listed, await (deps.forbidden ?? dockerSubnets)()))
     return refuse(
       `blocked by NanoClaw network policy: ${req.host} resolves to ${address}, which a workload may not reach (a private address must be listed as address:port itself)`,
     );
