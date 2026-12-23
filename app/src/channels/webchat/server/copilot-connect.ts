@@ -30,6 +30,7 @@ import { CONTAINER_RUNTIME_BIN } from '../../../container-runtime.js';
 import { restartAgentGroupContainersWhenIdle } from '../../../container-restart-idle.js';
 import { log } from '../../../log.js';
 import { realOnecliAdmin, type OnecliAdmin } from '../../../modules/user-credentials/onecli-admin.js';
+import { loadRecordUpdater, type RecordUpdater } from '../../../modules/user-credentials/provider-record.js';
 import { removeEnv } from '../env-write.js';
 import { copilotAvailable } from './providers.js';
 
@@ -429,26 +430,6 @@ export function copilotStatus(root = process.cwd()): CopilotStatus {
 }
 
 // ── Disconnect ──────────────────────────────────────────────────────────────
-
-type RecordUpdater = (
-  dataDir: string,
-  change: (r: { providers: Record<string, string[]> }) => void,
-) => Promise<unknown>;
-
-/**
- * The OneCLI payload's locked record writer, when that gateway is installed.
- * Held in a `string`-typed variable so TypeScript does not resolve a module
- * that is legitimately absent from trees without OneCLI.
- */
-async function loadRecordUpdater(): Promise<RecordUpdater | null> {
-  const specifier: string = '../../../gateway-providers/onecli-provider-credentials.js';
-  try {
-    const mod = (await import(specifier)) as { updateProviderCredentials?: RecordUpdater };
-    return mod.updateProviderCredentials ?? null;
-  } catch {
-    return null;
-  }
-}
 
 export interface DisconnectDeps {
   admin: Pick<OnecliAdmin, 'listAllSecrets' | 'deleteSecret'>;

@@ -1,16 +1,28 @@
 diff --git a/.claude/skills/add-onecli/payload/src/gateway-providers/onecli.ts b/.claude/skills/add-onecli/payload/src/gateway-providers/onecli.ts
-index 50a951e4..fcc4f362 100644
+index fd483a23..a8a19e2c 100644
 --- a/.claude/skills/add-onecli/payload/src/gateway-providers/onecli.ts
 +++ b/.claude/skills/add-onecli/payload/src/gateway-providers/onecli.ts
-@@ -26,6 +26,7 @@ import {
+@@ -26,6 +26,8 @@ import {
    type GatewaySessionInput,
    type GatewaySessionLease,
  } from './gateway-provider-registry.js';
 +import { resolveApprovalAgentGroup } from '../modules/approvals/agent-identity.js';
++import { bringsOwnModelCredential } from '../modules/user-credentials/identity.js';
  
  const env = readEnvFile([
    'ONECLI_URL',
-@@ -358,12 +359,15 @@ async function subscribeApprovals(
+@@ -313,7 +315,9 @@ function ensureAgentReady(identifier: string, name: string, provider: string | u
+ async function ensureSession(input: GatewaySessionInput, signal: AbortSignal): Promise<GatewaySessionLease> {
+   // The OneCLI agent identifier is always the agent group id — stable across
+   // sessions and reversible via getAgentGroup() for approval routing.
+-  await ensureAgentReady(input.key.agentGroupId, input.groupName, input.provider);
++  // A member's own identity already holds the model credential its turns run on.
++  const own = bringsOwnModelCredential(input.key.agentGroupId, input.provider);
++  await ensureAgentReady(input.key.agentGroupId, input.groupName, own ? undefined : input.provider);
+   const config = await onecli.getContainerConfig({ agent: input.key.agentGroupId });
+   const accountId = await stubAccountId(config);
+   log.info('OneCLI gateway applied', { agentGroupId: input.key.agentGroupId, sessionId: input.key.sessionId });
+@@ -359,12 +363,15 @@ async function subscribeApprovals(
        // pinned SDK callback submits no decision and leaves the request pending.
        // Keep this outside the deny-on-translation-error block, even for stale
        // requests: this copy has no authority over another copy's requests.
@@ -28,7 +40,7 @@ index 50a951e4..fcc4f362 100644
        } catch (err) {
          log.error('OneCLI approval translation failed closed', { requestId: request.id, err });
          return 'deny';
-@@ -375,12 +379,12 @@ async function subscribeApprovals(
+@@ -376,12 +383,12 @@ async function subscribeApprovals(
    }
  }
  

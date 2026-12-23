@@ -35,10 +35,12 @@ import {
   upsertUserCredential,
   listEnrolledGroups,
   listAllTrackedSecretIds,
+  listPersonalSecretIds,
   type UserCredsCredType,
   type UserCredsProvider,
 } from './db.js';
 import { isToolSecret, type OnecliAdmin } from './onecli-admin.js';
+import { recordWorkspaceDefault } from './provider-record.js';
 import { getAllAgentGroups } from '../../db/agent-groups.js';
 import { ensureFleetIsolation } from '../fleet-isolation/index.js';
 import { providerLabel } from './policy.js';
@@ -83,7 +85,9 @@ async function groupToolSecretIds(admin: OnecliAdmin, agentGroupId: string, cred
   if (!groupAgentUuid) return [];
   const groupIds = await admin.listAgentSecretIds(groupAgentUuid);
   const byId = new Map((await admin.listAllSecrets()).map((s) => [s.id, s]));
+  const personal = await listPersonalSecretIds();
   return groupIds.filter((id) => {
+    if (personal.has(id)) return false;
     const s = byId.get(id);
     return isToolSecret(s) || s?.type !== credSecretType;
   });
@@ -291,6 +295,8 @@ async function fanOutWorkspaceCredential(
   secretId: string,
 ): Promise<void> {
   const live = new Set((await admin.listAllSecrets()).map((x) => x.id));
+  // A member with their own key is skipped below: every agent reached here is on the workspace's.
+  for (const id of await listPersonalSecretIds()) live.delete(id);
   let assigned = 0;
   const assign = async (identifier: string): Promise<void> => {
     const agentId = await admin.findAgentId(identifier);
@@ -370,7 +376,10 @@ export async function setWorkspaceDefaultCredential(
 
   // The re-minted secret has a new id, so every selective agent must be
   // re-pointed at it or it will 401 on a credential that demonstrably exists.
-  if (newSecretId) await fanOutWorkspaceCredential(admin, provider, newSecretId);
+  if (newSecretId) {
+    await recordWorkspaceDefault(provider, newSecretId);
+    await fanOutWorkspaceCredential(admin, provider, newSecretId);
+  }
 }
 
 /** Back-compat alias for the Claude path. */
