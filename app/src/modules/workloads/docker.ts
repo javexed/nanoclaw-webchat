@@ -28,9 +28,11 @@ import { HELPER_IMAGE } from './images.js';
 import { buildOverride, overlappingIndexes, subnetFor, type OverrideInput } from './override.js';
 import { EGRESS_KEY } from './policy.js';
 import { workloadSetting } from './settings.js';
-import type { Workload } from './store.js';
+import { defaultComposeProject, type Workload } from './store.js';
 import { secretEnvFor } from './secrets.js';
 import { ALIASES_KEY } from './translate.js';
+import { withCarried } from './carried-caps.js';
+import { inspectNetwork, isLegacyNetwork, migrateLegacyNetwork, type DockerRun } from './network-migrate.js';
 
 const run = promisify(execFile);
 const MAX_OUTPUT = 20_000;
@@ -96,7 +98,7 @@ export async function sliceStatus(): Promise<{ ok: true; memoryMaxMb: number } |
     if (props.LoadState !== 'loaded')
       return {
         ok: false,
-        reason: `the workload slice ${sliceName()} does not exist: run deploy/workloads-slice.sh --name ${sliceName()} --memory <size> as root`,
+        reason: `the workload slice ${sliceName()} does not exist: run deploy/workloads-slice.sh --name ${sliceName()} --memory 40% as root`,
       };
     const bytes = Number(props.MemoryMax);
     if (!Number.isFinite(bytes) || bytes <= 0)
@@ -120,9 +122,13 @@ export const probeNetworkName = (): string => `nc-wl-${INSTALL_SLUG}-probe`;
 /** A stable short key for an agent group: a hash of its whole id, never a slice of it. */
 export const groupKey = (agentGroupId: string): string => sha256(agentGroupId).slice(0, 12);
 
-/** Compose project names: lowercase letters, digits, - and _. */
-export function projectName(w: Pick<Workload, 'agentGroupId' | 'name'>): string {
-  return `nc-${INSTALL_SLUG}-${groupKey(w.agentGroupId)}-${w.name}`;
+/**
+ * Compose project names: lowercase letters, digits, - and _. The one stored
+ * with the workload (store.ts compose_project: older rows keep the name their
+ * containers and volumes carry); the default for a new one otherwise.
+ */
+export function projectName(w: Pick<Workload, 'agentGroupId' | 'name'> & { composeProject?: string | null }): string {
+  return w.composeProject || defaultComposeProject(w.agentGroupId, w.name);
 }
 
 /**
@@ -153,13 +159,23 @@ export async function foreignIndexes(node = LOCAL_NODE): Promise<Set<number>> {
   }
 }
 
-/** The tag a built service's image is loaded under: nothing else is ever loaded from a build. */
+/**
+ * The tag a built service's image is loaded under: nothing else is ever
+ * loaded from a build. A hash of the stack's and service's names ends it:
+ * `a` + `b-c` and `a-b` + `c` would otherwise be one name, and one stack's
+ * build would replace what another runs.
+ */
 export const builtImageName = (w: Pick<Workload, 'agentGroupId' | 'name'>, service: string): string =>
+  `${projectName(w)}-${service}-${sha256(`${w.name}\0${service}`).slice(0, 10)}:built`;
+
+/** The name built images had before (ambiguous): still looked for, to measure and remove them. */
+export const legacyBuiltImageName = (w: Pick<Workload, 'agentGroupId' | 'name'>, service: string): string =>
   `${projectName(w)}-${service}:built`;
 
-async function createInternalNetwork(name: string, idx: number, bridge: string, node = LOCAL_NODE): Promise<void> {
+/** `docker network create …` for a workload network (worker-main.ts refuseNetworkCreate allows exactly this). */
+function networkCreateArgs(name: string, idx: number, bridge: string): string[] {
   const { subnet, ipRange, gateway } = subnetFor(idx);
-  await dockerOn(node, [
+  return [
     'network',
     'create',
     '--internal',
@@ -175,7 +191,11 @@ async function createInternalNetwork(name: string, idx: number, bridge: string, 
     '--label',
     `nanoclaw-workloads=${INSTALL_SLUG}`,
     name,
-  ]);
+  ];
+}
+
+async function createInternalNetwork(name: string, idx: number, bridge: string, node = LOCAL_NODE): Promise<void> {
+  await dockerOn(node, networkCreateArgs(name, idx, bridge));
 }
 
 /** The bridge and host address a network actually uses, or null when it does not exist. */
@@ -209,12 +229,49 @@ export async function ensureNetwork(idx: number, node = LOCAL_NODE): Promise<str
     await createInternalNetwork(name, idx, bridgeName(idx), node);
     log.info('Workload network created', { network: name, subnet: subnetFor(idx).subnet, node });
   } else if (!shaped(info, idx, bridgeName(idx))) {
+    // Ours, made before bridges were named: made again in the expected shape, its containers kept.
+    if (node === LOCAL_NODE && (await remakeIfLegacy(idx))) return name;
     // The host rules match the bridge name: a network under any other name, or not internal, is unprotected.
     throw new Error(
       `workload network ${name} is not the internal network on bridge ${bridgeName(idx)} NanoClaw expects: remove it so NanoClaw recreates it`,
     );
   }
   return name;
+}
+
+const dockerHere: DockerRun = async (args) =>
+  (await run(CONTAINER_RUNTIME_BIN, args, { env: dockerEnv(), maxBuffer: 16 * 1024 * 1024 })).stdout.trim();
+
+/** One network index here: remade when it is ours in the legacy shape (network-migrate.ts). */
+export async function remakeIfLegacy(idx: number, docker: DockerRun = dockerHere): Promise<boolean> {
+  const name = networkName(idx);
+  const n = await inspectNetwork(docker, name);
+  if (!n || !isLegacyNetwork(n, idx, INSTALL_SLUG)) return false;
+  await migrateLegacyNetwork(docker, name, idx, async () => {
+    await docker(networkCreateArgs(name, idx, bridgeName(idx)));
+  });
+  return true;
+}
+
+/** Every legacy network of this install here, once after a start (reconcile.ts). */
+export async function remakeLegacyNetworks(docker: DockerRun = dockerHere): Promise<string[]> {
+  const prefix = `nc-wl-${INSTALL_SLUG}-`;
+  const names = (
+    await docker(['network', 'ls', '--filter', `label=nanoclaw-workloads=${INSTALL_SLUG}`, '--format', '{{.Name}}'])
+  )
+    .split('\n')
+    .map((s) => s.trim())
+    .filter((s) => s.startsWith(prefix) && /^\d+$/.test(s.slice(prefix.length)));
+  const done: string[] = [];
+  for (const name of names) {
+    const idx = Number(name.slice(prefix.length));
+    try {
+      if (await remakeIfLegacy(idx, docker)) done.push(name);
+    } catch (err) {
+      log.warn('Workload network not remade', { network: name, err: String(err).slice(0, 300) });
+    }
+  }
+  return done;
 }
 
 export async function ensureProbeNetwork(idx: number): Promise<string> {
@@ -341,7 +398,8 @@ export function plainSegments(rel: string, what: string): string[] {
  * (to the install, to /) after the check, or while Docker reads it. The copy
  * runs in a throwaway container that sees ONLY the agent's folder, read-only:
  * a link swapped in at any moment resolves inside that container, never on
- * this host. Links are copied as links; the build context does not follow them out.
+ * this host. Links are copied as links, as BuildKit sends them; nothing on this
+ * host reads through one (the Dockerfile is read with no link at any step).
  */
 export async function copyBuildContext(groupDir: string, rel: string, dest: string): Promise<string> {
   const clean = plainSegments(rel, 'build context');
@@ -357,6 +415,10 @@ export async function copyBuildContext(groupDir: string, rel: string, dest: stri
   });
   const top = fs.lstatSync(dest);
   if (top.isSymbolicLink() || !top.isDirectory()) throw new Error(`build context ${rel} changed while it was copied`);
+  // buildx reads the context's .dockerignore by path on this host: it must not be a link (to a host file).
+  // Other links stay links: BuildKit sends them as they are, and nothing here reads through them.
+  if (fs.lstatSync(path.join(dest, '.dockerignore'), { throwIfNoEntry: false })?.isSymbolicLink())
+    throw new Error(`build context ${rel}: .dockerignore must be a plain file, not a link`);
   return dest;
 }
 
@@ -380,7 +442,10 @@ export function writeFiles(
     // Runtime egress is NanoClaw's to set up (the override's proxy settings), never Compose's to read.
     const { build: _b, image: _i, [ALIASES_KEY]: names, [EGRESS_KEY]: _e, ...rest } = svc;
     if (!images[name]) throw new Error(`${name}: no image to run`);
-    services[name] = { ...escapeInterpolation(rest), image: images[name] };
+    // A service that ran before capabilities were dropped keeps the ones it needs (carried-caps.ts).
+    const { cap_add: capAdd, ...others } = rest;
+    const caps = withCarried(capAdd, (w.carriedCaps ?? []).includes(name));
+    services[name] = { ...escapeInterpolation(others), ...(caps ? { cap_add: caps } : {}), image: images[name] };
     if (Array.isArray(names) && names.length) aliases[name] = names.map(String);
   }
   const stackFile = path.join(dir, 'stack.yml');
@@ -518,6 +583,104 @@ export async function compose(w: Workload, args: string[], timeoutMs = 600_000):
  * multi-platform image), from the registry, without pulling. A reference that
  * already names a digest is its own answer.
  */
+/** Docker Hub's anonymous pull limit, in plain words, when `text` is its refusal; else null. */
+export function pullLimitMessage(text: string): string | null {
+  return /429 Too Many Requests|toomanyrequests/i.test(text)
+    ? "Docker Hub's pull limit is used up; try again within the hour"
+    : null;
+}
+
+/** A reference as the registry knows it: `node:20` → `docker.io/library/node:20`. Pure. */
+export function normalizeRef(ref: string): string {
+  const [name, digest] = ref.split('@');
+  const parts = name.split('/');
+  const hasHost = parts.length > 1 && (/[.:]/.test(parts[0]) || parts[0] === 'localhost');
+  let full = hasHost ? name : parts.length === 1 ? `docker.io/library/${name}` : `docker.io/${name}`;
+  if (!digest && !/:[^/]+$/.test(full)) full += ':latest';
+  return digest ? `${full}@${digest}` : full;
+}
+
+/** The digest an image here was pulled by (its repository's), or null when it is not here. */
+export async function localDigest(ref: string): Promise<string | null> {
+  const pinned = /@(sha256:[a-f0-9]{64})$/.exec(ref);
+  if (pinned) return (await imageHere(ref)) ? pinned[1] : null;
+  const out = await dockerOn(LOCAL_NODE, ['image', 'inspect', ref, '--format', '{{json .RepoDigests}}']).then(
+    (r) => r.stdout.trim(),
+    () => '',
+  );
+  if (!out) return null;
+  const repo = normalizeRef(ref).replace(/:[^/:]+$/, '');
+  for (const d of (JSON.parse(out) as string[] | null) ?? []) {
+    const [r, digest] = d.split('@');
+    if (digest && /^sha256:[a-f0-9]{64}$/.test(digest) && normalizeRef(`${r}:x`).replace(/:x$/, '') === repo)
+      return digest;
+  }
+  return null;
+}
+
+/**
+ * Images NanoClaw fetched with no credentials (its own DOCKER_CONFIG has none),
+ * or whose digest a registry gave it anonymously: `repo@digest`. Only these are
+ * trusted from the copy here without asking the registry. An image an operator
+ * pulled with their own login sits here too, under the same tag, and must not
+ * let an agent use it: only public images may run.
+ */
+const anonFile = (): string => path.join(DATA_DIR, 'workload-anonymous-images.json');
+let anon: Set<string> | null = null;
+const repoOf = (ref: string): string => normalizeRef(ref.split('@')[0]!).replace(/:[^/:]+$/, '');
+const anonKey = (ref: string, digest: string): string => `${repoOf(ref)}@${digest}`;
+function anonSet(): Set<string> {
+  if (!anon) {
+    try {
+      const list = JSON.parse(fs.readFileSync(anonFile(), 'utf8')) as unknown;
+      anon = new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []);
+    } catch {
+      anon = new Set();
+    }
+  }
+  return anon;
+}
+/** Record `ref` at `digest` as fetched (or resolved) anonymously. */
+export function noteAnonymous(ref: string, digest: string): void {
+  const s = anonSet();
+  const k = anonKey(ref, digest);
+  if (s.has(k)) return;
+  s.add(k);
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = `${anonFile()}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify([...s]), { mode: 0o600 });
+    fs.renameSync(tmp, anonFile());
+  } catch (err) {
+    log.warn('Could not record an anonymously fetched image', { err: String(err).slice(0, 200) });
+  }
+}
+/** Did NanoClaw fetch `ref` at `digest` with no credentials? */
+export const fetchedAnonymously = (ref: string, digest: string): boolean => anonSet().has(anonKey(ref, digest));
+export function __resetAnonymousForTest(): void {
+  anon = null;
+}
+
+/** Is this image (by tag or digest) here? */
+export const imageHere = (ref: string): Promise<boolean> =>
+  dockerOn(LOCAL_NODE, ['image', 'inspect', '--format', '{{.Id}}', ref]).then(
+    () => true,
+    () => false,
+  );
+
+/**
+ * A tag's digest: the copy here first (no registry request) when NanoClaw
+ * fetched it anonymously, else the registry, asked anonymously. `pull`:
+ * always the registry (an owner or agent asked for fresh images).
+ */
+export async function resolveLocalFirst(ref: string, pull = false): Promise<string> {
+  if (!pull) {
+    const here = await localDigest(ref);
+    if (here && fetchedAnonymously(ref, here)) return here;
+  }
+  return resolveDigest(ref);
+}
+
 export async function resolveDigest(ref: string): Promise<string> {
   const pinned = /@(sha256:[a-f0-9]{64})$/.exec(ref);
   if (pinned) return pinned[1];
@@ -529,9 +692,13 @@ export async function resolveDigest(ref: string): Promise<string> {
     );
     const digest = JSON.parse(stdout.trim()) as unknown;
     if (typeof digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(digest)) throw new Error('no digest in the answer');
+    // Asked with no credentials: anyone may fetch it.
+    noteAnonymous(ref, digest);
     return digest;
   } catch (err) {
     const e = err as { stderr?: string; message?: string };
+    const limit = pullLimitMessage(String(e.stderr || e.message || err));
+    if (limit) throw new Error(`cannot look up image ${ref}: ${limit}`, { cause: err });
     throw new Error(
       `cannot find image ${ref} in its registry (only public images can be used): ${String(e.stderr || e.message || err)
         .trim()
@@ -597,9 +764,53 @@ export async function sizeWorkerSlice(node: string, share: { memMb: number; cpus
 export const pulledImageName = (w: Pick<Workload, 'agentGroupId' | 'name'>, service: string): string =>
   `${projectName(w)}-${service}:pulled`;
 
-/** Pull an image reference here (a digest-pinned one: what was approved). */
-export async function pullHere(ref: string): Promise<void> {
-  await dockerOn(LOCAL_NODE, ['pull', '--quiet', ref], { timeoutMs: 1_200_000 });
+/**
+ * Remove the images NanoClaw named for this workload here: each built
+ * service's `:built` image and each service's `:pulled` tag (a stack on a
+ * worker). Exact names from its own stack, never a pattern; a base or shared
+ * image only loses that tag. One still in use, or already gone, is left.
+ */
+export async function removeOwnImages(
+  w: Pick<Workload, 'agentGroupId' | 'name' | 'stack'> & { composeProject?: string | null },
+  docker: DockerRun = dockerHere,
+): Promise<string[]> {
+  const names = Object.entries(w.stack.compose.services).flatMap(([n, svc]) => [
+    ...(svc.build !== undefined ? [builtImageName(w, n), legacyBuiltImageName(w, n)] : []),
+    pulledImageName(w, n),
+  ]);
+  const removed: string[] = [];
+  for (const ref of names) {
+    const here = await docker(['image', 'inspect', '--format', '{{.Id}}', ref]).then(
+      () => true,
+      () => false,
+    );
+    if (!here) continue;
+    await docker(['image', 'rm', ref]).then(
+      () => removed.push(ref),
+      (err: unknown) => log.warn('Workload image not removed', { image: ref, err: String(err).slice(0, 200) }),
+    );
+  }
+  return removed;
+}
+
+/**
+ * Pull an image here (with no credentials), unless NanoClaw already fetched
+ * it anonymously and it is still here (`force`: pull anyway). One that is
+ * here only because someone pulled it with a login is pulled again: a
+ * private image fails, as it would on a host without it.
+ */
+export async function pullHere(ref: string, force = false): Promise<void> {
+  if (!force && (await imageHere(ref))) {
+    const here = await localDigest(ref);
+    if (here && fetchedAnonymously(ref, here)) return;
+  }
+  await dockerOn(LOCAL_NODE, ['pull', '--quiet', ref], { timeoutMs: 1_200_000 }).catch((err: unknown) => {
+    const e = err as { stderr?: string; message?: string };
+    const limit = pullLimitMessage(String(e.stderr || e.message || err));
+    throw limit ? new Error(`cannot pull ${ref}: ${limit}`, { cause: err }) : err;
+  });
+  const got = await localDigest(ref);
+  if (got) noteAnonymous(ref, got);
 }
 
 /** Tag an image here under another name (the name a worker gets it as). */

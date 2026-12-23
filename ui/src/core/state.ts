@@ -76,6 +76,8 @@ export interface AppState {
   learningMasterEnabled: boolean;
   serverUsesTailscale: boolean;
   lastProbeAt: number;
+  /** The server asked for the outside reachability probe (WEBCHAT_INTERNET_PROBE=1); off by default. */
+  internetProbe: boolean;
   lastDiagnosis: Diagnosis | null;
   settings: Settings | null;
   ws: WebSocket | null;
@@ -146,13 +148,20 @@ export const state: AppState = shallowReactive({
   // persisted to localStorage so the connection-lost banner can suggest starting
   // Tailscale even when the device is currently offline (cold start, no network).
   serverUsesTailscale: (() => {
-      try {
-        return localStorage.getItem('webchat-server-tailscale') === '1';
-      } catch {
-        return false;
-      }
-    })(),
+    try {
+      return localStorage.getItem('webchat-server-tailscale') === '1';
+    } catch {
+      return false;
+    }
+  })(),
   lastProbeAt: 0,
+  internetProbe: (() => {
+    try {
+      return localStorage.getItem('webchat-internet-probe') === '1';
+    } catch {
+      return false;
+    }
+  })(),
   lastDiagnosis: null, // { text, offer } from the most recent probe
   settings: null,
   ws: null,

@@ -18,6 +18,8 @@ import { isOwner } from '../../permissions/db/user-roles.js';
 import { getUser } from '../../permissions/db/users.js';
 import { noteOpened } from '../opened.js';
 import { wakeOnUse } from '../sleep.js';
+import { getWorkload } from '../store.js';
+import { failureNote, wakeNote } from '../wake-note.js';
 import { getRoute, routesReady } from '../routes.js';
 import { applyConfig, ensureContainer, removeContainer, renderCaddyfile } from './caddy.js';
 import { gatewaySettings, type GatewayConfig } from './config.js';
@@ -53,6 +55,11 @@ const deps = {
   canAccessAgentGroup: async (u: string, g: string) => (await canAccessAgentGroup(u, g)).allowed,
   opened: (r: { id: string }) => noteOpened(r.id),
   waking: (r: { workloadId: string }) => wakeOnUse(r.workloadId),
+  wakeNote: async (r: { workloadId: string }) => {
+    const w = await getWorkload(r.workloadId);
+    return w ? wakeNote(w) : 'Starting…';
+  },
+  failureNote: (r: { workloadId: string }) => failureNote({ id: r.workloadId }),
 };
 
 async function listen(cfg: GatewayConfig): Promise<void> {

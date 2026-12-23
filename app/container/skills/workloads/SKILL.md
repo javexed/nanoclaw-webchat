@@ -45,6 +45,11 @@ running, and `list` shows it `running` with an error starting "not deployed".
 So redeploy whenever a change is ready to try, tell the person once the
 result says it is live, and keep coding meanwhile.
 
+Images and build base images already on this host are used as they are (no
+registry request); add `--pull` to `up` or `redeploy` only when the person
+wants newer base images. "Docker Hub's pull limit is used up" means wait up
+to an hour and try again.
+
 An image runs at the version approved on the card, even if its tag moves
 later: to take a newer version, run `up` again. Only public images can be
 pulled (no registry logins).
@@ -168,8 +173,9 @@ not carry `nanoclaw*` or `com.docker.*` labels.
 Limits: a service without one gets 512 MB and 0.5 CPU. All your stacks
 together share your quota: `ncl workloads quota`. Small services rarely need
 the default — set `deploy.resources.limits` (e.g. `cpus: "0.25"`,
-`memory: 256M`) so more fits. Every stack that is not deleted holds its
-approved size, stopped or not.
+`memory: 256M`) so more fits. A running, starting or asleep stack holds its
+approved size; a stopped or failed one holds nothing, so starting it needs
+room then (else: `not enough workload memory to start …`).
 
 ## Reaching your services
 

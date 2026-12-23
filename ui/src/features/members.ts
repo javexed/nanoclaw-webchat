@@ -32,7 +32,13 @@ export function provideMembersDeps(provided: Partial<MembersDeps>): void {
   Object.assign(deps, provided);
 }
 
-export function rememberServerAuthHint(methods?: any) {
+export function rememberServerAuthHint(methods?: any, internetProbe?: unknown) {
+  if (internetProbe !== undefined || methods) {
+    state.internetProbe = internetProbe === true;
+    try {
+      localStorage.setItem('webchat-internet-probe', state.internetProbe ? '1' : '0');
+    } catch {}
+  }
   if (!methods) return;
   state.serverUsesTailscale = !!methods.tailscale;
   try {

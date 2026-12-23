@@ -173,7 +173,10 @@ async function retireBearerFromBanner() {
 async function cacheAuthHint() {
   try {
     const r = await fetch('/api/auth/info');
-    if (r.ok) rememberServerAuthHint((await r.json()).methods);
+    if (r.ok) {
+      const info = await r.json();
+      rememberServerAuthHint(info.methods, info.internetProbe);
+    }
   } catch {}
 }
 
@@ -194,7 +197,7 @@ export async function applyLoginHint() {
   const subtitle = $('.login-subtitle')!;
   subtitle.hidden = false; // default visible; a branch below may hide it
   const m = info.methods || {};
-  rememberServerAuthHint(m);
+  rememberServerAuthHint(m, info.internetProbe);
 
   // Hide the token entry path when the server has no bearer method
   // configured — a tailscale-only or proxy-only deployment shouldn't show

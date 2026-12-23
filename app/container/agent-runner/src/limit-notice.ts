@@ -46,9 +46,12 @@ export function limitNotice(classification: 'rate_limit' | 'quota', message: str
     return { content: { text }, resetsAt: null };
   }
   const resetDetail = /\((?:resets|retry after)[^)]*\)/.exec(message || '')?.[0];
-  const text = `I've hit the API rate limit — it's temporary and resets on its own${resetDetail ? ` ${resetDetail}` : ''}. Send that again in a bit and I'll pick it up.`;
-  // The reset as a field too, for a channel that offers to retry then.
+  // The reset as a field too: central resumes the agent just after it
+  // (webchat rate-limit-resume.ts), and a channel can offer to retry then.
+  // With no known reset nothing resumes it, so the person is asked to resend.
   const resetsAt = limitResetsAt(message);
+  const next = resetsAt ? "I'll carry on once it resets." : "Send that again in a bit and I'll pick it up.";
+  const text = `I've hit the API rate limit — it's temporary and resets on its own${resetDetail ? ` ${resetDetail}` : ''}. ${next}`;
   return { content: resetsAt ? { text, [LIMIT_RESETS_AT_FIELD]: resetsAt } : { text }, resetsAt };
 }
 

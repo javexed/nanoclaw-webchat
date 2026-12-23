@@ -42,7 +42,9 @@ describe('limit notices: one per conversation per reset', () => {
     const n = rateLimit(resets);
     expect(n.resetsAt).toBe(resets);
     expect(n.content[LIMIT_RESETS_AT_FIELD]).toBe(resets);
-    expect(String(n.content.text)).toContain('Send that again in a bit');
+    expect(String(n.content.text)).toContain("I'll carry on once it resets");
+    // No known reset: nothing resumes the agent, so the person is asked to resend.
+    expect(String(rateLimit(null).content.text)).toContain('Send that again in a bit');
     expect(LIMIT_RESETS_AT_FIELD in limitNotice('quota', `Out of credits (resets ${resets})`).content).toBe(false);
   });
 

@@ -12,6 +12,8 @@ import { registerModuleSweep } from '../../module-sweep.js';
 import { registerOpenViaFilter } from '../container-egress/index.js';
 import { isLinked, openWorkerTcp, whenLinked } from '../machines/links.js';
 import './cli.js';
+import { adoptComposeProjects } from './compose-project.js';
+import { scanCarriedCaps } from './carried-scan.js';
 import { tickGateway } from './gateway/index.js';
 import { tickCloudflare } from './cloudflare/index.js';
 import { tickPorts } from './port/index.js';
@@ -28,6 +30,11 @@ import { askWorkerProbe } from './worker-isolation.js';
 registerModuleSweep('workloads-reconcile', async () => {
   if (!workloadsSwitchedOn() || !(await workloadsReady())) return;
   ensureWatcher();
+  // Before reconcile reads any project name: rows from before compose_project.
+  await adoptComposeProjects().catch((err) =>
+    log.warn('Workloads: Compose project names not read', { err: String(err) }),
+  );
+  await scanCarriedCaps().catch((err) => log.warn('Workloads: carried capabilities not read', { err: String(err) }));
   await reconcileWorkloads();
 });
 

@@ -699,19 +699,35 @@ export function providerForModel(
 export const OWN_MODEL_HARNESSES: ReadonlySet<string> = new Set(['codex', 'grok', 'copilot']);
 
 /**
+ * A keyed self-hosted server (vLLM with --api-key; credential_ref names its
+ * OneCLI secret): OpenCode runs it by default, and Claude Code can as well,
+ * over the server's /v1/messages (envForModel).
+ */
+export function isKeyedSelfHosted(
+  model: (Pick<WebchatModel, 'kind' | 'endpoint' | 'model_id'> & Partial<WebchatModel>) | null | undefined,
+): boolean {
+  return (
+    model?.kind === 'openai-compatible' &&
+    !!model.credential_ref &&
+    !!model.endpoint &&
+    cloudModelMaxOutput(model.model_id, model.endpoint) === null
+  );
+}
+
+/**
  * Whether a harness can run this model (null: none assigned, its own default).
- * Claude: Anthropic models, and anything no local harness here can run (the
- * routing model, a cloud model without OpenCode). OpenCode: local and cloud
+ * Claude: Anthropic models, a keyed self-hosted one, and anything no local
+ * harness here can run (the routing model, a cloud model without OpenCode). OpenCode: local and cloud
  * models. pi: local models. Codex and Grok: no registry model at all.
  */
 export function harnessFits(
   provider: string | null | undefined,
-  model: Pick<WebchatModel, 'kind' | 'endpoint' | 'model_id'> | null | undefined,
+  model: (Pick<WebchatModel, 'kind' | 'endpoint' | 'model_id'> & Partial<WebchatModel>) | null | undefined,
 ): boolean {
   const p = provider || 'claude';
   if (!model) return true;
   if (OWN_MODEL_HARNESSES.has(p)) return false;
-  if (p === 'claude') return model.kind === 'anthropic' || providerForModel(model) === null;
+  if (p === 'claude') return model.kind === 'anthropic' || isKeyedSelfHosted(model) || providerForModel(model) === null;
   if (p === 'opencode') return !!openCodeBackendEnv(model as WebchatModel);
   if (p === 'pi') return model.kind === 'ollama';
   return true;
@@ -720,7 +736,7 @@ export function harnessFits(
 /** Why a switch to `provider` is refused for this model, or null. Codex and Grok ignore the registry model. */
 export function harnessSwitchRefusal(
   provider: string,
-  model: Pick<WebchatModel, 'kind' | 'endpoint' | 'model_id' | 'name'> | null | undefined,
+  model: (Pick<WebchatModel, 'kind' | 'endpoint' | 'model_id' | 'name'> & Partial<WebchatModel>) | null | undefined,
 ): string | null {
   if (OWN_MODEL_HARNESSES.has(provider) || harnessFits(provider, model)) return null;
   if (provider === 'claude') return `Claude runs Anthropic models only, and this agent's model is ${model!.name}`;
@@ -927,7 +943,9 @@ export async function syncAgentProviderForAssignedModel(agentGroupId: string): P
   // Only manage the local-harness axis (Claude ↔ OpenCode ↔ pi). Any OTHER
   // non-default provider (e.g. codex) is an explicit harness the webchat model
   // registry doesn't own — never clobber it. Within the managed axis, an explicit
-  // OpenCode/pi choice (Agent → Harness) is sticky when installed; a
+  // OpenCode/pi choice (Agent → Harness) is sticky when installed, and so is
+  // `claude` for a keyed self-hosted model, which would otherwise move to
+  // OpenCode at every restart (NULL is the default, 'claude' is a pick); a
   // stale/uninstalled one is un-wedged to the default so the group can spawn.
   const row = await getContainerConfig(agentGroupId);
   const current = row?.provider;
@@ -937,7 +955,9 @@ export async function syncAgentProviderForAssignedModel(agentGroupId: string): P
   const model = await getEffectiveModelForAgent(agentGroupId);
   // Sticky only while it can run the model: pi given a cloud model moves on.
   const sticky =
-    ((current === 'opencode' && opencodeInstalled()) || (current === 'pi' && piInstalled())) &&
+    ((current === 'opencode' && opencodeInstalled()) ||
+      (current === 'pi' && piInstalled()) ||
+      (current === 'claude' && isKeyedSelfHosted(model))) &&
     harnessFits(current, model);
   await ensureContainerConfig(agentGroupId);
   let provider = current ?? null;

@@ -23,8 +23,13 @@ together, whatever the agents' quotas add up to. The preflight error names the
 slice it expects (`nanoclaw-wl-<install>.slice`, or `NANOCLAW_WORKLOAD_SLICE`).
 
 ```bash
-sudo deploy/workloads-slice.sh --name nanoclaw-wl-<install>.slice --memory 8G --cpus 4
+sudo deploy/workloads-slice.sh --name nanoclaw-wl-<install>.slice --memory 40% --cpus 4
 ```
+
+`--memory 40%` (recommended) is a share of the host's memory and follows a
+resize at the next boot or `systemctl daemon-reload`; a size (`8G`) is fixed.
+Running, deploying and asleep stacks hold their approved memory against it;
+stopped and failed ones hold nothing, so starting one needs room then.
 
 Docker creates a missing slice on its own, without limits; the preflight only
 accepts one with `MemoryMax` set.
@@ -829,6 +834,13 @@ address or to port 11434 is refused with a 503.
   line. Those values are pinned into the approved arguments: if anything
   changed before the owner answered, the deploy is refused. Images then run
   by that digest, even if the tag moves.
+- **Images and builds.** Only public images: NanoClaw's Docker calls carry
+  no logins, and an image already on the host is used without asking its
+  registry only if NanoClaw fetched it itself (recorded in
+  `data/workload-anonymous-images.json`), so one an operator pulled with a
+  login is not usable. A build's Dockerfile is read once, with no link at any
+  step of its path, hashed against the approval and handed to the builder from
+  NanoClaw's own folder; nothing is written into the build context.
 - **Secrets.** An owner sets a stack's own keys on the host
   (`ncl workloads secret-set --group <id> --name <stack> --secret API_KEY --value …
   [--services '["api"]']`; `secret-delete` removes one). They live in
@@ -843,7 +855,8 @@ address or to port 11434 is refused with a 503.
   app that prints its key does so only if an owner approved that code.
 - **Quota.** Memory and CPU per agent across its stacks
   (`ncl workloads quota-set --group <id> --memory_mb … --cpus … --disk_gb …`),
-  and the slice across all agents. Disk is measured every ten minutes (volume
+  and the slice across all agents; stopped and failed stacks count toward
+  neither, and a start that does not fit is refused. Disk is measured every ten minutes (volume
   and container ownership read from `docker inspect`); over the quota the
   agent's stacks are stopped.
 - **Backups.** Each stack's volumes nightly (local 01:00–06:00), newest 3

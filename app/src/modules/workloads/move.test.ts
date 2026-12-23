@@ -27,6 +27,7 @@ const state = {
   secrets: new Set<string>(),
   failDeploy: new Set<string>(),
   stillApproved: true,
+  sliceMb: 1 << 20,
 };
 
 vi.mock('../machines/links.js', () => ({
@@ -75,12 +76,14 @@ vi.mock('./docker.js', () => ({
   compose: async (w: Workload, args: string[]) => void state.composed.push({ id: w.id, node: w.node, args }),
   // Every test stack still has its files on central.
   workDir: () => process.cwd(),
+  sliceStatus: async () => ({ ok: true, memoryMaxMb: state.sliceMb }),
 }));
 vi.mock('fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('fs')>();
   return { ...real, default: { ...real, existsSync: () => true } };
 });
 vi.mock('./store.js', () => ({
+  quotaFor: async () => ({ memoryMb: 1 << 20, cpus: 1000, diskGb: 1000 }),
   listWorkloads: async (f: { agentGroupId?: string; includeDeleted?: boolean } = {}) =>
     state.workloads.filter(
       (w) => (f.includeDeleted || w.state !== 'deleted') && (!f.agentGroupId || w.agentGroupId === f.agentGroupId),
@@ -184,6 +187,7 @@ beforeEach(() => {
     secrets: new Set(),
     failDeploy: new Set(),
     stillApproved: true,
+    sliceMb: 1 << 20,
   });
 });
 
@@ -301,6 +305,20 @@ describe('moving', () => {
       'local:start',
     ]);
     expect(state.removed).toEqual([{ id: 'a', node: 'm-1' }]);
+  });
+
+  it('a failed move puts the stack back stopped, saying why, when its room on central was taken meanwhile', async () => {
+    state.linked.add('m-1');
+    state.members = [machine('m-1')];
+    state.failDeploy.add('m-1');
+    state.sliceMb = 1024;
+    state.workloads = [wl('a', 'ag', 'local', 512, true), wl('b', 'bg', 'local', 768, false)];
+    expect(await moveUnit(unitsOf(state.workloads)[0], 'm-1', 'test')).toEqual([]);
+    expect(state.workloads[0]).toMatchObject({ node: 'local', state: 'stopped' });
+    expect(state.workloads[0].lastError).toMatch(
+      /not moved to M-1: boom; not enough workload memory to start a: 256 MB free, needs 512 MB/,
+    );
+    expect(state.composed.map((c) => `${c.node}:${c.args.join(' ')}`)).not.toContain('local:start');
   });
 
   it('leaves a stack whose build changed, or that holds secrets (to a worker), where it is', async () => {

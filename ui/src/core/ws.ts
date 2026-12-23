@@ -102,10 +102,12 @@ export function setConnectionBanner(text: string, offerOpenTailscale = false): v
 //             device (we can't probe tailscaled itself: Quad100 is plain HTTP,
 //             blocked as mixed content from an HTTPS page)
 //   unknown — the probe failed too; plain "no internet" wording
-// The probe races two no-cors /generate_204 fetches (Tailscale's own DERP
-// relay + gstatic; both CSP-allowed in server.ts): an opaque response
-// resolving proves internet works without reading any content. Throttled —
-// reconnect retries fire on a backoff and don't each need a fresh probe.
+// By default nothing outside NanoClaw is contacted: NanoClaw's own /health
+// (same origin) says whether the server is reachable. Only with the server's
+// WEBCHAT_INTERNET_PROBE=1 does the outside probe run: two no-cors
+// /generate_204 fetches (Tailscale's DERP relay + gstatic; CSP-allowed then
+// only). Throttled — reconnect retries fire on a backoff and don't each need
+// a fresh probe.
 export async function diagnoseConnection() {
   if (!navigator.onLine) {
     setConnectionBanner('You’re offline. Reconnecting when the network returns…');
@@ -120,6 +122,20 @@ export async function diagnoseConnection() {
     return;
   }
   state.lastProbeAt = Date.now();
+  if (!state.internetProbe) {
+    const reachable = await probeServer();
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) return;
+    state.lastDiagnosis = reachable
+      ? { text: 'Connection lost. Reconnecting…', offer: false }
+      : {
+          text: state.serverUsesTailscale
+            ? 'Can’t reach NanoClaw. Is Tailscale on?'
+            : 'Can’t reach NanoClaw. Reconnecting…',
+          offer: state.serverUsesTailscale,
+        };
+    setConnectionBanner(state.lastDiagnosis.text, state.lastDiagnosis.offer);
+    return;
+  }
   const internetUp = await probeInternet();
   // The socket may have recovered while the probe ran — never overwrite a
   // hidden banner.
@@ -514,6 +530,21 @@ export function connect() {
   };
 }
 
+/** Does NanoClaw itself answer (same origin)? Any answer counts, a sign-in redirect included. */
+export async function probeServer(): Promise<boolean> {
+  try {
+    await fetch('/health', {
+      cache: 'no-store',
+      redirect: 'manual',
+      signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(4000) : undefined,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The outside probe: only when the server turned it on (WEBCHAT_INTERNET_PROBE=1). */
 export async function probeInternet() {
   const hit = (url: string) =>
     fetch(url, {

@@ -40,6 +40,16 @@ describe('harnessRuns', () => {
   });
 });
 
+describe('a keyed self-hosted model', () => {
+  it('runs on Claude and on OpenCode, so a pick of either can be undone', () => {
+    const keyed = { kind: 'openai-compatible', model_id: 'qwen4', credential_ref: 'sec-1' };
+    expect(harnessRuns('claude', keyed, new Set())).toBe(true);
+    expect(harnessRuns('opencode', keyed, new Set())).toBe(true);
+    expect(harnessRuns('pi', keyed, new Set())).toBe(false);
+    expect(harnessRuns('opencode', { ...keyed, credential_ref: null }, new Set())).toBe(false);
+  });
+});
+
 describe('harnessFields', () => {
   it('Codex and Grok drop the registry picker for their own model field', () => {
     expect(harnessFields('grok')).toEqual({

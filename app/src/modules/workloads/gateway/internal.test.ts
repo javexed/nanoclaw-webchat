@@ -45,6 +45,7 @@ const route: AppRoute = {
 let live = true;
 let routeOn = true;
 let use: 'running' | 'starting' | 'failed' = 'running';
+let failReason: string | null = null;
 const opened: string[] = [];
 
 const server = http.createServer(
@@ -56,6 +57,8 @@ const server = http.createServer(
     canAccessAgentGroup: async (u) => u === 'webchat:tailscale:alice@x.example',
     opened: async (r) => void opened.push(r.app),
     waking: async () => use,
+    wakeNote: async () => 'Starting… · services 2 of 3 · 7 s',
+    failureNote: () => (use === 'failed' ? failReason : null),
   }),
 );
 let base = '';
@@ -109,7 +112,7 @@ describe('gateway check', () => {
     const page = await check({ 'Tailscale-User-Login': 'alice@x.example', Accept: 'text/html' });
     expect(page.status).toBe(503);
     expect(page.headers.get('retry-after')).toBe('3');
-    expect(await page.text()).toMatch(/http-equiv="refresh".*Starting/s);
+    expect(await page.text()).toMatch(/http-equiv="refresh".*Starting… · services 2 of 3 · 7 s/s);
     expect(page.headers.get('x-nanoclaw-identity')).toBeNull();
     const api = await check({ 'Tailscale-User-Login': 'alice@x.example' });
     expect(await api.text()).toBe('Starting\n');
@@ -124,6 +127,11 @@ describe('gateway check', () => {
     const body = await page.text();
     expect(body).toMatch(/could not start/);
     expect(body).not.toMatch(/refresh/);
+    failReason = 'This app took too long to start.';
+    const why = await (await check({ 'Tailscale-User-Login': 'alice@x.example', Accept: 'text/html' })).text();
+    expect(why).toContain('This app took too long to start. Try again in a few minutes.');
+    expect(why).toContain('>Reload</a>');
+    failReason = null;
   });
 
   it('wakes nothing for someone who may not open the app', async () => {
