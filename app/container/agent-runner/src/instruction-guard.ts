@@ -216,19 +216,44 @@ function nestedEntries(root: string): string[] {
 function observeNested(root: string): Observed {
   const files: Record<string, string> = {};
   const distinct = new Set<string>();
+  const copies: Array<{ rel: string; text: string }> = [];
   let bytes = 0;
   for (const rel of nestedEntries(root)) {
     const st = lstatOrNull(path.join(root, rel));
     if (!st?.isFile()) return { kind: 'foreign', detail: `${rel} is not a regular file` };
     const text = fs.readFileSync(path.join(root, rel), 'utf-8');
-    files[rel] = text;
-    // Copies of one text (a repo's CLAUDE.md in each checkout) count once.
-    if (distinct.has(text)) continue;
+    // Copies of one text (a repo's CLAUDE.md in each checkout) are no size problem of their own: see keepCopies.
+    if (distinct.has(text)) {
+      copies.push({ rel, text });
+      continue;
+    }
     distinct.add(text);
+    files[rel] = text;
     bytes += Buffer.byteLength(text);
     if (bytes > MAX_BYTES) return { kind: 'foreign', detail: 'too large' };
   }
+  keepCopies(files, copies, bytes);
   return { kind: 'content', content: encodeTree(files) };
+}
+
+/**
+ * Record the copies too while the record stays within the caps; the rest are
+ * left out. Nothing is lost: nested files compare by their texts, and restore
+ * leaves a copy of an approved text where it is. Keep in step with keepCopies
+ * in the host's store.ts.
+ */
+function keepCopies(
+  files: Record<string, string>,
+  copies: ReadonlyArray<{ rel: string; text: string }>,
+  bytes: number,
+): void {
+  let count = Object.keys(files).length;
+  let total = bytes;
+  for (const { rel, text } of copies) {
+    total += Buffer.byteLength(text) + rel.length;
+    if (++count > MAX_TREE_FILES || total > MAX_BYTES) return;
+    files[rel] = text;
+  }
 }
 
 /**

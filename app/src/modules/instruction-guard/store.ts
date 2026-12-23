@@ -886,9 +886,32 @@ function walkNested(dir: AnchoredDir, visit: NestedVisit, rels?: readonly string
   return walk(dir, '', 0);
 }
 
+interface NestedCopy {
+  rel: string;
+  text: string;
+}
+
+/**
+ * Record the copies too while the record stays within what one may hold; the
+ * rest are left out, so many copies of a large file can't grow it without
+ * end. Nothing is lost: nested files compare by their texts (nestedTexts),
+ * and putNested leaves a copy of a recorded text where it is. Keep in step
+ * with keepCopies in the agent-runner's guard.
+ */
+function keepCopies(files: Record<string, string>, copies: readonly NestedCopy[], bytes: number): void {
+  let count = Object.keys(files).length;
+  let total = bytes;
+  for (const { rel, text } of copies) {
+    total += Buffer.byteLength(text) + rel.length;
+    if (++count > MAX_TREE_FILES || total > MAX_HELD_BYTES) return;
+    files[rel] = text;
+  }
+}
+
 function observeNested(dir: AnchoredDir, rels?: readonly string[]): Observed {
   const files: Record<string, string> = {};
   const distinct = new Set<string>();
+  const copies: NestedCopy[] = [];
   let bytes = 0;
   try {
     const refused = walkNested(
@@ -896,10 +919,13 @@ function observeNested(dir: AnchoredDir, rels?: readonly string[]): Observed {
       (parent, rel, name, st) => {
         if (!st.isFile()) return `\`${rel}\` was ${describe(st)}`;
         const text = parent.readFile(name).toString('utf-8');
-        files[rel] = text;
-        // Copies of one text (a repo's CLAUDE.md in each checkout) count once.
-        if (distinct.has(text)) return null;
+        // Copies of one text (a repo's CLAUDE.md in each checkout) are no size problem of their own: see keepCopies.
+        if (distinct.has(text)) {
+          copies.push({ rel, text });
+          return null;
+        }
         distinct.add(text);
+        files[rel] = text;
         bytes += Buffer.byteLength(text);
         if (bytes > MAX_HELD_BYTES) return `they were too large to hold (over ${MAX_HELD_BYTES} bytes)`;
         return null;
@@ -910,6 +936,7 @@ function observeNested(dir: AnchoredDir, rels?: readonly string[]): Observed {
   } catch {
     return { kind: 'foreign', detail: 'a folder changed shape while being read' };
   }
+  keepCopies(files, copies, bytes);
   return { kind: 'content', content: encodeTree(files) };
 }
 
