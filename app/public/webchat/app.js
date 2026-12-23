@@ -166,6 +166,13 @@ var state = shallowReactive({
 		}
 	})(),
 	lastProbeAt: 0,
+	internetProbe: (() => {
+		try {
+			return localStorage.getItem("webchat-internet-probe") === "1";
+		} catch {
+			return false;
+		}
+	})(),
 	lastDiagnosis: null,
 	settings: null,
 	ws: null,
@@ -5941,7 +5948,13 @@ var deps$15 = {};
 function provideMembersDeps(provided) {
 	Object.assign(deps$15, provided);
 }
-function rememberServerAuthHint(methods) {
+function rememberServerAuthHint(methods, internetProbe) {
+	if (internetProbe !== void 0 || methods) {
+		state.internetProbe = internetProbe === true;
+		try {
+			localStorage.setItem("webchat-internet-probe", state.internetProbe ? "1" : "0");
+		} catch {}
+	}
 	if (!methods) return;
 	state.serverUsesTailscale = !!methods.tailscale;
 	try {
@@ -24075,6 +24088,19 @@ async function diagnoseConnection() {
 		return;
 	}
 	state.lastProbeAt = Date.now();
+	if (!state.internetProbe) {
+		const reachable = await probeServer();
+		if (state.ws && state.ws.readyState === WebSocket.OPEN) return;
+		state.lastDiagnosis = reachable ? {
+			text: "Connection lost. Reconnecting…",
+			offer: false
+		} : {
+			text: state.serverUsesTailscale ? "Can’t reach NanoClaw. Is Tailscale on?" : "Can’t reach NanoClaw. Reconnecting…",
+			offer: state.serverUsesTailscale
+		};
+		setConnectionBanner(state.lastDiagnosis.text, state.lastDiagnosis.offer);
+		return;
+	}
 	const internetUp = await probeInternet();
 	if (state.ws && state.ws.readyState === WebSocket.OPEN) return;
 	state.lastDiagnosis = internetUp ? {
@@ -24340,6 +24366,20 @@ function connect() {
 		state.reconnectDelay = Math.min(state.reconnectDelay * 2, 3e4);
 	};
 }
+/** Does NanoClaw itself answer (same origin)? Any answer counts, a sign-in redirect included. */
+async function probeServer() {
+	try {
+		await fetch("/health", {
+			cache: "no-store",
+			redirect: "manual",
+			signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(4e3) : void 0
+		});
+		return true;
+	} catch {
+		return false;
+	}
+}
+/** The outside probe: only when the server turned it on (WEBCHAT_INTERNET_PROBE=1). */
 async function probeInternet() {
 	const hit = (url) => fetch(url, {
 		mode: "no-cors",
@@ -26820,7 +26860,10 @@ async function retireBearerFromBanner() {
 async function cacheAuthHint() {
 	try {
 		const r = await fetch("/api/auth/info");
-		if (r.ok) rememberServerAuthHint((await r.json()).methods);
+		if (r.ok) {
+			const info = await r.json();
+			rememberServerAuthHint(info.methods, info.internetProbe);
+		}
 	} catch {}
 }
 /**
@@ -26840,7 +26883,7 @@ async function applyLoginHint() {
 	const subtitle = $(".login-subtitle");
 	subtitle.hidden = false;
 	const m = info.methods || {};
-	rememberServerAuthHint(m);
+	rememberServerAuthHint(m, info.internetProbe);
 	if (!m.bearer) $("#login-form").hidden = true;
 	if (typeof info.tailnetUrl === "string" && /^https?:\/\//.test(info.tailnetUrl)) {
 		subtitle.textContent = "This install signs you in over Tailscale. Open it at ";

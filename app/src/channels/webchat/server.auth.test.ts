@@ -84,10 +84,47 @@ describe('startWebchatServer — boot gate', () => {
       expect(csp).toContain("default-src 'self'");
       expect(csp).toContain("script-src 'self'"); // the load-bearing XSS guard
       expect(csp).toContain("object-src 'none'");
+      // No outside host unless WEBCHAT_INTERNET_PROBE=1.
+      expect(csp).not.toMatch(/derp1\.tailscale\.com|gstatic\.com/);
       expect(headers['x-content-type-options']).toBe('nosniff');
       expect(headers['x-frame-options']).toBe('DENY');
     } finally {
       await server.stopWebchatServer(wc);
+    }
+  });
+
+  it('names the outside probe hosts and tells the page only with WEBCHAT_INTERNET_PROBE=1', async () => {
+    const http = await import('http');
+    const get = (port: number, path: string) =>
+      new Promise<{ headers: Record<string, string | string[] | undefined>; body: string }>((resolve, reject) => {
+        const r = http.request({ host: '127.0.0.1', port, path, method: 'GET' }, (res) => {
+          let body = '';
+          res.on('data', (d) => (body += d));
+          res.on('end', () => resolve({ headers: res.headers, body }));
+        });
+        r.on('error', reject);
+        r.end();
+      });
+    for (const on of [false, true]) {
+      const { server } = await loadServer({
+        WEBCHAT_HOST: '127.0.0.1',
+        WEBCHAT_PORT: '0',
+        WEBCHAT_TOKEN: '',
+        WEBCHAT_INTERNET_PROBE: on ? '1' : '',
+      });
+      const wc = await server.startWebchatServer(noopHooks);
+      try {
+        const addr = wc.http.address();
+        const port = typeof addr === 'object' && addr ? addr.port : 0;
+        const page = await get(port, '/');
+        expect(String(page.headers['content-security-policy']).includes('https://www.gstatic.com'), String(on)).toBe(
+          on,
+        );
+        const info = JSON.parse((await get(port, '/api/auth/info')).body) as { internetProbe?: boolean };
+        expect(info.internetProbe === true, String(on)).toBe(on);
+      } finally {
+        await server.stopWebchatServer(wc);
+      }
     }
   });
 

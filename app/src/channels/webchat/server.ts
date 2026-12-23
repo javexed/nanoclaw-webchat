@@ -704,6 +704,14 @@ async function tailnetUrlFor(req: IncomingMessage): Promise<string | null> {
   return url;
 }
 
+/**
+ * The page's outside reachability probe (ui/src/core/ws.ts probeInternet):
+ * off unless WEBCHAT_INTERNET_PROBE=1; without it the page asks only
+ * NanoClaw's own /health, and these hosts are not in connect-src.
+ */
+const internetProbe = (env: NodeJS.ProcessEnv = process.env): boolean => env.WEBCHAT_INTERNET_PROBE === '1';
+const PROBE_HOSTS = 'https://derp1.tailscale.com https://www.gstatic.com';
+
 async function handleHttp(
   req: IncomingMessage,
   res: ServerResponse,
@@ -762,10 +770,11 @@ async function handleHttp(
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-      // connect-src additionally allows the two /generate_204 connectivity
-      // probes the connection-lost banner uses to tell "Tailscale is off on
-      // this device" apart from "no internet" (no-cors, response never read).
-      "img-src 'self' data: blob:; connect-src 'self' https://derp1.tailscale.com https://www.gstatic.com; font-src 'self'; " +
+      // With WEBCHAT_INTERNET_PROBE=1 connect-src also allows the two
+      // /generate_204 connectivity probes the connection-lost banner uses to
+      // tell "Tailscale is off on this device" apart from "no internet"
+      // (no-cors, response never read).
+      `img-src 'self' data: blob:; connect-src 'self'${internetProbe() ? ` ${PROBE_HOSTS}` : ''}; font-src 'self'; ` +
       // media-src covers <audio>/Audio() playback of the blob: URL the TTS
       // feature builds from /api/tts's response (default-src 'self' alone would
       // block blob:, mirroring the img-src carve-out above).
@@ -797,7 +806,11 @@ async function handleHttp(
     // A browser on this machine that cannot be signed in here is told where it
     // can be — the only caller who gets the tailnet address, and it is local.
     const tailnetUrl = (await loopbackVisitorWithoutSignIn(req)) ? await tailnetUrlFor(req) : null;
-    return json(res, 200, { ...(await getAuthInfo()), ...(tailnetUrl ? { tailnetUrl } : {}) });
+    return json(res, 200, {
+      ...(await getAuthInfo()),
+      ...(tailnetUrl ? { tailnetUrl } : {}),
+      ...(internetProbe() ? { internetProbe: true } : {}),
+    });
   }
   // localhost → the tailnet address. With Tailscale sign-in on, loopback is not
   // trusted, so send the page load where the same person is signed in. Page

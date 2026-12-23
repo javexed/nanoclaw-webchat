@@ -37,6 +37,8 @@ const WEBCHAT_ENV_KEYS = [
   'WEBCHAT_RUNNER_AUTO_GROUP',
   'WEBCHAT_RUNNER_ORIGINS',
   'WEBCHAT_EXEC_RELAY',
+  // The page's outside connectivity probe: off unless '1' (server.ts internetProbe)
+  'WEBCHAT_INTERNET_PROBE',
   // Machines (modules/machines): the machine listener
   'NANOCLAW_MACHINE_PORT',
   'NANOCLAW_MACHINE_BIND',
