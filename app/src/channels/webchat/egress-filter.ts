@@ -216,6 +216,31 @@ async function connectDirect(host: string, port: number, pinned?: string, privat
   return connectTcp(address, port);
 }
 
+/**
+ * A build's tunnel. A NAME on the build list may resolve to a private address
+ * (a registry's Azure private endpoint) only when the same list, read for this
+ * request, also names that address:port exactly; the ranges a workload may
+ * never reach (this host, Docker, the tailnet, link-local, metadata) stay
+ * refused. Otherwise as connectDirect.
+ */
+export async function connectBuild(
+  host: string,
+  port: number,
+  pinned: string | undefined,
+  list: string[],
+): Promise<net.Socket> {
+  const bare = host.replace(/^\[|\]$/g, '');
+  const address = pinned ?? (await dns.lookup(bare)).address;
+  // Imported here: workload-egress.ts imports this module.
+  const wl = await import('./workload-egress.js');
+  if (wl.resolvedAddressListed(bare, address, port, list)) {
+    if (!wl.workloadAddressAllowed(address, true, await wl.dockerSubnets()))
+      throw new Error(`${host} resolves to ${address}, which a build may not reach`);
+    return connectTcp(address, port);
+  }
+  return connectDirect(host, port, address);
+}
+
 /** A TCP connection to a literal address, with the direct-connect timeout. */
 export function connectTcp(address: string, port: number): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
@@ -484,7 +509,9 @@ export async function serveProxyClient(client: ProxyClient, deps: EgressFilterDe
   if (building) {
     let upstream: net.Socket;
     try {
-      upstream = await (deps.direct ?? connectDirect)(req.host, req.port, pinned);
+      upstream = deps.direct
+        ? await deps.direct(req.host, req.port, pinned)
+        : await connectBuild(req.host, req.port, pinned, always ?? []);
     } catch (err) {
       const why = String((err as Error).message).slice(0, 200);
       noteBuildRefusal(caller.agentGroupId, req.host, req.port, `could not connect: ${why}`);
