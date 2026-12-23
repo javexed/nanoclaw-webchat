@@ -1,0 +1,13 @@
+diff --git a/container/cli-tools.json b/container/cli-tools.json
+index 81d7337f..063ecd2d 100644
+--- a/container/cli-tools.json
++++ b/container/cli-tools.json
+@@ -6,7 +6,7 @@
+   },
+   {
+     "name": "@anthropic-ai/claude-code",
+-    "version": "2.1.352",
++    "version": "2.1.354",
+     "onlyBuilt": true
+   }
+ ]

@@ -750,7 +750,7 @@ async function renderAgentLearning(agentId?: any) {
     } catch {
       /* roster unavailable — the default + Claude entries still render */
     }
-    for (const id of ['claude-haiku-4-5', 'claude-sonnet-5']) {
+    for (const id of ['claude-haiku-5-5', 'claude-sonnet-5-6']) {
       if (![...(reviewSel as unknown as HTMLSelectElement).options].some((o) => o.value === id)) addOpt(id, id);
     }
     let stored = cfg.reviewModel || '';

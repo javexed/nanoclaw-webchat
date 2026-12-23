@@ -21130,7 +21130,7 @@ async function renderAgentLearning(agentId) {
 			const models = await apiJson("/api/models");
 			for (const m of models) addOpt(m.id, `${m.name} (${m.model_id})`);
 		} catch {}
-		for (const id of ["claude-haiku-4-5", "claude-sonnet-5"]) if (![...reviewSel.options].some((o) => o.value === id)) addOpt(id, id);
+		for (const id of ["claude-haiku-5-5", "claude-sonnet-5-6"]) if (![...reviewSel.options].some((o) => o.value === id)) addOpt(id, id);
 		let stored = cfg.reviewModel || "";
 		if (stored && ![...reviewSel.options].some((o) => o.value === stored)) addOpt(stored, stored);
 		reviewSel.value = stored;
